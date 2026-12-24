@@ -4,6 +4,8 @@ A .NET 10 / .NET MAUI app that turns an Android phone or a LiDAR iPhone into a 3
 **STEP (B-Rep) solids that open as editable bodies in CAD tools such as Autodesk Fusion**, not just point
 clouds or meshes.
 
+Website: [qbtapp.com/scan3d](https://qbtapp.com/scan3d/)
+
 > **Status: work in progress.** The phone app scans an object on a table into a **textured, closed mesh** in a
 > few seconds, with a live preview of the surface while scanning. Primitive detection, B-Rep and STEP export exist
 > as tested libraries but are **not yet wired into the app**. See [What works today](#what-works-today).
