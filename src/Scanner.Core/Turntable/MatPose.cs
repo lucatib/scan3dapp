@@ -112,30 +112,8 @@ public static class MatPose
     /// </summary>
     private static (Matrix4x4 Rotation, Vector3 Translation)? Initial(Vector3[] world, Vector2[] pixels, CameraIntrinsics k)
     {
-        // Normalized image coordinates, so the homography is K⁻¹·H directly. h33 = 1: the mat centre is in front of the camera.
-        var normal = new double[8, 8];
-        var rhs = new double[8];
-        for (int i = 0; i < world.Length; i++)
-        {
-            double x = world[i].X, z = world[i].Z;
-            double u = (pixels[i].X - k.Cx) / k.Fx, v = (pixels[i].Y - k.Cy) / k.Fy;
-            Span<double> a = [x, z, 1, 0, 0, 0, -u * x, -u * z];
-            Span<double> b = [0, 0, 0, x, z, 1, -v * x, -v * z];
-            for (int p = 0; p < 8; p++)
-            {
-                rhs[p] += a[p] * u + b[p] * v;
-                for (int q = 0; q <= p; q++) normal[p, q] += a[p] * a[q] + b[p] * b[q];
-            }
-        }
-        double[] h;
-        try
-        {
-            h = DenseCholesky.Solve(normal, rhs);
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
+        // Normalized image coordinates, so the homography is K⁻¹·H directly.
+        if (Homography(world, pixels, new Vector2(k.Cx, k.Cy), new Vector2(k.Fx, k.Fy)) is not { } h) return null;
         var c1 = new Vector3((float)h[0], (float)h[3], (float)h[6]);
         var c2 = new Vector3((float)h[1], (float)h[4], (float)h[7]);
         var c3 = new Vector3((float)h[2], (float)h[5], 1);
@@ -150,5 +128,61 @@ public static class MatPose
             r1.Z, r2.Z, r3.Z, 0,
             0, 0, 0, 1);
         return (rotation, c3 * scale);
+    }
+
+    /// <summary>
+    /// The dots that agree on one flat mat. Print or shadow on the piece beside the ring can pass for a dot, and one
+    /// such dot spoils the pose; the worst is dropped until the rest fit. A homography needs no camera intrinsics.
+    /// </summary>
+    public static List<MatDot> OnOnePlane(List<MatDot> dots)
+    {
+        const float alwaysFine = 1.5f; // pixels: detection noise and what lens distortion a phone video leaves
+        var kept = new List<MatDot>(dots);
+        while (kept.Count > MinDots)
+        {
+            var mean = kept.Aggregate(Vector2.Zero, (s, d) => s + d.Pixel) / kept.Count;
+            float spread = Math.Max(1, kept.Average(d => Vector2.Distance(d.Pixel, mean)));
+            var world = kept.Select(d => TurntableMat.DotPosition(d.Index)).ToArray();
+            var pixels = kept.Select(d => d.Pixel).ToArray();
+            if (Homography(world, pixels, mean, new Vector2(spread)) is not { } h) return kept;
+            var errors = world.Select((p, i) =>
+            {
+                double w = h[6] * p.X + h[7] * p.Z + 1;
+                var seen = new Vector2((float)((h[0] * p.X + h[1] * p.Z + h[2]) / w), (float)((h[3] * p.X + h[4] * p.Z + h[5]) / w));
+                return Vector2.Distance(seen * spread + mean, pixels[i]);
+            }).ToArray();
+            float worst = errors.Max(), median = errors.Order().ElementAt(errors.Length / 2);
+            if (worst <= Math.Max(alwaysFine, 4 * median)) return kept;
+            kept.RemoveAt(Array.IndexOf(errors, worst));
+        }
+        return kept;
+    }
+
+    /// <summary>The homography (row by row, h33 = 1: the mat centre is in front of the camera) from the mat's x, z to
+    /// the pixels, taken relative to <paramref name="origin"/> in units of <paramref name="unit"/>.</summary>
+    private static double[]? Homography(Vector3[] world, Vector2[] pixels, Vector2 origin, Vector2 unit)
+    {
+        var normal = new double[8, 8];
+        var rhs = new double[8];
+        for (int i = 0; i < world.Length; i++)
+        {
+            double x = world[i].X, z = world[i].Z;
+            double u = (pixels[i].X - origin.X) / unit.X, v = (pixels[i].Y - origin.Y) / unit.Y;
+            Span<double> a = [x, z, 1, 0, 0, 0, -u * x, -u * z];
+            Span<double> b = [0, 0, 0, x, z, 1, -v * x, -v * z];
+            for (int p = 0; p < 8; p++)
+            {
+                rhs[p] += a[p] * u + b[p] * v;
+                for (int q = 0; q <= p; q++) normal[p, q] += a[p] * a[q] + b[p] * b[q];
+            }
+        }
+        try
+        {
+            return DenseCholesky.Solve(normal, rhs);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
     }
 }

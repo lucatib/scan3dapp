@@ -4,11 +4,14 @@
     <Project Path="src/Scanner.Capture/Scanner.Capture.csproj" />
     <Project Path="src/Scanner.Core/Scanner.Core.csproj" />
     <Project Path="src/Scanner.Desktop/Scanner.Desktop.csproj" />
+    <Project Path="src/Scanner.Web/Scanner.Web.csproj" />
+    <Project Path="src/Scanner.Web.Client/Scanner.Web.Client.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Scanner.Brep.Tests/Scanner.Brep.Tests.csproj" />
     <Project Path="tests/Scanner.Capture.Tests/Scanner.Capture.Tests.csproj" />
     <Project Path="tests/Scanner.Core.Tests/Scanner.Core.Tests.csproj" />
     <Project Path="tests/Scanner.Desktop.Tests/Scanner.Desktop.Tests.csproj" />
+    <Project Path="tests/Scanner.Web.Tests/Scanner.Web.Tests.csproj" />
   </Folder>
 </Solution>

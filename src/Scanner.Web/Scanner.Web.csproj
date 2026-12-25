@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Scanner.Core\Scanner.Core.csproj" />
+    <ProjectReference Include="..\Scanner.Web.Client\Scanner.Web.Client.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The printed mat already handed out (ring Ø 176 mm), served as it is. -->
+    <EmbeddedResource Include="..\..\docs\turntable-mat.svg" LogicalName="turntable-mat-176.svg" />
+  </ItemGroup>
+
+</Project>

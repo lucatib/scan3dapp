@@ -30,6 +30,10 @@ public sealed class MatTurntableScan
 
     public IReadOnlyList<PhotoView> Views => _views;
 
+    /// <summary>The ring radius of the mat as printed, metres. The dot code does not depend on it, so a mat printed at
+    /// another size only scales the distances.</summary>
+    public float RingRadius { get; init; } = TurntableMat.RingRadius;
+
     /// <summary>Which 5° steps around the mat have a photo (72 for a full turn).</summary>
     public int CoveredSteps => _angles.Select(a => (int)(a / StepDegrees)).Distinct().Count();
 
@@ -41,6 +45,9 @@ public sealed class MatTurntableScan
         var pose = MatPose.Solve(dots, photo.Intrinsics);
         if (pose is null) return new MatPhotoResult(false, null, null, $"Mat not found ({dots.Count} dots): keep the ring in view");
         if (pose.RmsPixels > MaxRmsPixels) return new MatPhotoResult(false, pose, null, "Blurred: hold the phone still");
+        var cameraToMat = pose.CameraToMat;
+        cameraToMat.Translation *= RingRadius / TurntableMat.RingRadius;
+        pose = pose with { CameraToMat = cameraToMat };
         float angle = Angle(pose.CameraToMat);
         bool fresh = force || _angles.All(a => AngleBetween(a, angle) >= StepDegrees);
         if (!fresh) return new MatPhotoResult(false, pose, angle, null);
@@ -61,10 +68,10 @@ public sealed class MatTurntableScan
     {
         // The mat is the table: a guide disc of points on y = 0 fixes the plane, and the piece stands inside the ring.
         var guide = new List<Vector3>();
-        for (float x = -TurntableMat.RingRadius; x <= TurntableMat.RingRadius; x += 0.005f)
-        for (float z = -TurntableMat.RingRadius; z <= TurntableMat.RingRadius; z += 0.005f)
-            if (x * x + z * z <= TurntableMat.RingRadius * TurntableMat.RingRadius) guide.Add(new Vector3(x, 0, z));
-        float r = TurntableMat.FreeRadius;
+        for (float x = -RingRadius; x <= RingRadius; x += 0.005f)
+        for (float z = -RingRadius; z <= RingRadius; z += 0.005f)
+            if (x * x + z * z <= RingRadius * RingRadius) guide.Add(new Vector3(x, 0, z));
+        float r = RingRadius - (TurntableMat.RingRadius - TurntableMat.FreeRadius);
         options ??= new VoxelReconstructionOptions(ReferenceViews: 12, MaxDepthSamples: 96, MaxHalfWidth: r + 0.02f,
             MinWeight: 1, MaxCropPixels: 384);
         return PhotoVoxelReconstruction.Reconstruct(_views, new Vector3(0, 0.01f, 0), guide, options, log,

@@ -20,6 +20,7 @@ The app opens on a mode selection page; each way of scanning is its own mode, of
 | **Handheld · LiDAR** | iPhone Pro (LiDAR) | ARKit's scene mesh, cut around the target above the table | ARKit |
 | **Turntable · TrueDepth** | iPhone (front TrueDepth) | TrueDepth depth in a 1 mm TSDF | ICP of each depth frame against the piece fused so far |
 | **Turntable · LiDAR** | iPhone Pro (rear camera + LiDAR), on the [motorised turntable](https://github.com/lucatib/scan3d_turntable) | LiDAR depth in a 1.5 mm TSDF, in the platter's frame | The platter's dot ring in every camera image; ICP while it is hidden |
+| **Web · printed mat** | Any phone with a browser ([Web app](#web-app)) | As the printed mat, on the server | The dots of the printed mat; the camera is calibrated from the mat too |
 | **Turntable · printed mat** | Android | Photo stereo in a TSDF, as handheld | The dots of a printed mat, in every photo (exact, true scale) |
 
 The reconstruction pattern below is the handheld Android mode's, the one tested on a phone. The iPhone modes and the
@@ -123,11 +124,24 @@ The Windows target builds, but its views only show a placeholder message: scanni
   one, predicted by the turn rate; the next ring pose removes any drift. A photo every 10° (ring poses only)
   textures the model.
 
+### Web app
+`Scanner.Web` is an installable web app (Blazor WebAssembly, no store) with its ASP.NET Core reconstruction backend.
+Tested on synthetic pictures only, not yet on a phone.
+- **Diagnostics** (`/`): what the browser offers, a camera preview with its frame count, and a 20 s WebXR test that counts
+  the views carrying pose, readable RGB and CPU depth at the same time, with the reason for falling back to photos.
+  Capturing with WebXR is not built.
+- **Scan** (`/scan`): the browser does not report the lens, so `MatCalibration` finds focal length and principal point
+  from 6 or more photos of the mat at different tilts, checked on held-out ones. A turn of the mat then gives the mesh,
+  shown with its size, RMS, views and time.
+- Photos travel as grayscale and stay in the server's memory: a random key per session, 4 sessions, 30 idle minutes.
+- [docs/turntable-mat.svg](docs/turntable-mat.svg) has a Ø 176 mm ring, but `TurntableMat` now describes the platter's
+  Ø 210 mm one. The web app asks which was printed; the Android mode assumes 210 mm.
+
 ### Libraries (platform-independent, `net10.0`, unit tested)
 | Project | Contents |
 |---|---|
 | `Scanner.Capture` | `DepthFrame` / `CameraIntrinsics` / `PhotoView`, ARCore pose and intrinsics conversions, depth back-projection, voxel point accumulator, support-plane fit, object isolation, PLY read/write, session writer/reader, binary frame codec, textured model OBJ/MTL read/write, `.scan` zip export, live-scan state machine |
-| `Scanner.Core` | **Turntable**: printed-mat code, dot detection and pose (`TurntableMat`, `MatDetector`, `MatPose`, `MatTurntableScan`), ICP and TrueDepth fusion (`RigidAligner`, `TurntableFusion`), LiDAR fusion posed by the dot ring (`LidarMatTurntable`). **Sensor mesh**: cutting the piece from a LiDAR mesh (`SensorMesh`). **Photogrammetry**: corners, guided matching, tracks, triangulation, bundle adjustment, pose refinement (`PoseRefiner`, `LivePoses`), plane-sweep stereo, depth-map cross-checking, photo sharpness, voxel reconstruction (`PhotoVoxelReconstruction`), live reconstruction (`LiveReconstruction`, `LivePhotogrammetry`). **Fusion and meshing**: sparse TSDF (8³ blocks), space carving, Surface Nets, mesh cleanup. **Texturing**: photo-patch texturing. **Segmentation**: sequential RANSAC for planes and cylinders with least-squares refinement. Synthetic SDF shapes and renderers for tests |
+| `Scanner.Core` | **Turntable**: printed-mat code, dot detection and pose (`TurntableMat`, `MatDetector`, `MatPose`, `MatTurntableScan`), camera calibration from it (`MatCalibration`), ICP and TrueDepth fusion (`RigidAligner`, `TurntableFusion`), LiDAR fusion posed by the dot ring (`LidarMatTurntable`). **Sensor mesh**: cutting the piece from a LiDAR mesh (`SensorMesh`). **Photogrammetry**: corners, guided matching, tracks, triangulation, bundle adjustment, pose refinement (`PoseRefiner`, `LivePoses`), plane-sweep stereo, depth-map cross-checking, photo sharpness, voxel reconstruction (`PhotoVoxelReconstruction`), live reconstruction (`LiveReconstruction`, `LivePhotogrammetry`). **Fusion and meshing**: sparse TSDF (8³ blocks), space carving, Surface Nets, mesh cleanup. **Texturing**: photo-patch texturing. **Segmentation**: sequential RANSAC for planes and cylinders with least-squares refinement. Synthetic SDF shapes and renderers for tests |
 | `Scanner.Brep` | B-Rep model (vertices, edges, loops, faces, solid) with a validator, builders for **convex polyhedra** (from planes) and **tubes** (cylinder with optional coaxial hole), and a **STEP AP214 writer** (ISO 10303-21, millimetres) |
 | `Scanner.Desktop` | `scan3d-process`: reprocesses a session or `.scan` file on a PC (the earlier point-cloud pipeline, not yet the voxel/texture one) |
 
@@ -158,6 +172,8 @@ src/
   Scanner.Core/             Fusion, meshing, segmentation                (→ Capture)
   Scanner.Brep/             B-Rep model, builders, STEP writer           (→ Core)
   Scanner.Desktop/          scan3d-process, PC reprocessing tool         (→ Core)
+  Scanner.Web/              Web backend: sessions, calibration, reconstruction (→ Core, Web.Client)
+  Scanner.Web.Client/       Blazor WebAssembly app; camera, WebXR and viewer in wwwroot/js
   Scanner.App/              .NET MAUI app, Android + iOS + Windows       (→ Capture, Core)
     Platforms/Android/      ARCore session, depth/camera readers, GLES renderers (camera, points, live surface,
                             textured model), the mat turntable camera
@@ -167,6 +183,7 @@ tests/
   Scanner.Core.Tests/       xUnit, incl. synthetic scans of known shapes
   Scanner.Brep.Tests/       xUnit, incl. a STEP syntax checker
   Scanner.Desktop.Tests/    xUnit
+  Scanner.Web.Tests/        xUnit, incl. a synthetic scan through the web API
 docs/
   arcore-binding-notes.md   Notes on the ARCore .NET binding and its quirks
   turntable-mat.svg         The printed turntable mat (A4, print at 100 %)
@@ -217,6 +234,12 @@ iPhone app: the `net10.0-ios` target is added automatically on a Mac; on Windows
 
 ```bash
 dotnet build src/Scanner.App -f net10.0-ios -p:EnableIos=true
+```
+
+Web app (`localhost` counts as secure; a phone needs a trusted HTTPS address):
+
+```bash
+dotnet run --project src/Scanner.Web
 ```
 
 Windows placeholder build:

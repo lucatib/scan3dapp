@@ -1,0 +1,248 @@
+@page "/scan"
+@inject IJSRuntime JS
+@inject HttpClient Http
+@implements IAsyncDisposable
+
+<PageTitle>Scan3D · Scan</PageTitle>
+<h1>Photo scan</h1>
+<p class="small">
+    Photos (grayscale) are sent to the server this page comes from, kept in memory only, and deleted after 30 idle
+    minutes or with “Delete”.
+</p>
+
+<video @ref="video" playsinline muted></video>
+@if (error is not null)
+{
+    <p class="error">@error</p>
+}
+<p role="status">@status</p>
+
+@if (session is null)
+{
+    <label>Printed mat
+        <select @bind="ringDiameter">
+            <option value="176">Ring Ø 176 mm (docs/turntable-mat.svg, page 200 mm)</option>
+            <option value="210">Ring Ø 210 mm (240 mm platter, needs A3)</option>
+        </select>
+    </label>
+    <p><a href="mat/@(ringDiameter).svg" target="_blank">Open the mat and print it at 100 %</a>, then check the ring with a ruler.</p>
+    <button @onclick="Start" disabled="@busy">Start</button>
+}
+else if (!calibrated)
+{
+    <p>
+        <strong>1. Calibration.</strong> Mat still, same lens and zoom, phone in the same orientation.
+        Take at least 6 photos from different heights: some low, some from nearly above.
+    </p>
+    <button @onclick="TakeCalibration" disabled="@busy">Take photo (@calibrationViews)</button>
+    <button @onclick="Calibrate" disabled="@(busy || calibrationViews < 6)">Calibrate</button>
+}
+else
+{
+    <p>
+        <strong>2. Turn.</strong> Phone on a stand, piece inside the dashed circle.
+        Turn the mat slowly through a full turn.
+    </p>
+    <button @onclick="ToggleTurn" disabled="@busy">@(turning ? "Stop" : "Start the turn")</button>
+    <button @onclick="Reconstruct" disabled="@(busy || turning || views < 3)">Reconstruct (@views views)</button>
+    <fieldset>
+        <legend>True size of the piece in mm (optional)</legend>
+        <label>Width <input type="number" inputmode="decimal" @bind="trueWidth" /></label>
+        <label>Depth <input type="number" inputmode="decimal" @bind="trueDepth" /></label>
+        <label>Height <input type="number" inputmode="decimal" @bind="trueHeight" /></label>
+    </fieldset>
+}
+
+@if (result is not null)
+{
+    <dl>
+        <dt>Width</dt><dd>@Measure(result.WidthMm, trueWidth)</dd>
+        <dt>Depth</dt><dd>@Measure(result.DepthMm, trueDepth)</dd>
+        <dt>Height</dt><dd>@Measure(result.HeightMm, trueHeight)</dd>
+        <dt>Including stray edges</dt><dd>@result.FullWidthMm.ToString("F1") × @result.FullDepthMm.ToString("F1") × @result.FullHeightMm.ToString("F1") mm</dd>
+        <dt>Accepted views</dt><dd>@result.Views</dd>
+        <dt>RMS median / highest</dt><dd>@result.MedianRms.ToString("F2") / @result.MaxRms.ToString("F2") px</dd>
+        <dt>Calibration</dt><dd>@calibrationText</dd>
+        <dt>Time</dt><dd>turn @turnSeconds.ToString("F0") s, reconstruction @result.Seconds.ToString("F0") s</dd>
+        <dt>Triangles</dt><dd>@result.Triangles</dd>
+    </dl>
+}
+<canvas @ref="viewer" class="viewer" hidden="@(result is null)"></canvas>
+
+@if (session is not null)
+{
+    <p><button @onclick="Delete" disabled="@busy">Delete photos and session</button></p>
+}
+
+@code {
+    private sealed record Session(string Id, string Key);
+    private sealed record Started(bool Ok, string? Error);
+    private sealed record Sent(bool Ok, string? Error, bool Kept, int Dots, int Views, float CoveredDegrees, string? Reason);
+    private sealed record Calibration(bool Ok, float? Focal, float Rms, float HeldOutRms, int Views, string? Reason);
+    private sealed record Result(int Triangles, float WidthMm, float DepthMm, float HeightMm, float FullWidthMm,
+        float FullDepthMm, float FullHeightMm, int Views, float MedianRms, float MaxRms, double Seconds);
+    private sealed record Failure(string? Error);
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private ElementReference video, viewer;
+    private IJSObjectReference? cameraModule, viewerModule;
+    private Session? session;
+    private Result? result;
+    private string ringDiameter = "176";
+    private string status = "";
+    private string? error, calibrationText;
+    private bool busy, calibrated, turning, disposed;
+    private int calibrationViews, views;
+    private double turnSeconds;
+    private double? trueWidth, trueDepth, trueHeight;
+
+    private static string Measure(float measured, double? real) => real is > 0
+        ? $"{measured:F1} mm (error {measured - real.Value:+0.0;-0.0} mm)"
+        : $"{measured:F1} mm";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/camera.js");
+        viewerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/viewer.js");
+    }
+
+    private async Task Start() => await Guard(async () =>
+    {
+        var started = await cameraModule!.InvokeAsync<Started>("start", video);
+        if (!started.Ok) throw new InvalidOperationException(started.Error);
+        session = await Call<Session>(HttpMethod.Post, $"api/sessions?ringDiameterMm={ringDiameter}");
+        status = "Keep the whole dot ring in view.";
+    });
+
+    private async Task<Sent> Send(string what) =>
+        await cameraModule!.InvokeAsync<Sent>("send", $"api/sessions/{session!.Id}/{what}", session.Key);
+
+    /// <summary>After an interruption (call, background, denied permission) the camera is opened again.</summary>
+    private async Task EnsureCamera()
+    {
+        var started = await cameraModule!.InvokeAsync<Started>("ensure", video);
+        if (!started.Ok) throw new InvalidOperationException(started.Error);
+    }
+
+    private async Task TakeCalibration() => await Guard(async () =>
+    {
+        await EnsureCamera();
+        var sent = await Send("calibration");
+        if (!sent.Ok) throw new InvalidOperationException(sent.Error);
+        calibrationViews = sent.Views;
+        status = sent.Kept
+            ? $"Photo taken ({sent.Dots} dots). Change height and tilt."
+            : $"Mat not read ({sent.Dots} dots): keep all of it in view.";
+    });
+
+    private async Task Calibrate() => await Guard(async () =>
+    {
+        var calibration = await Call<Calibration>(HttpMethod.Post, $"api/sessions/{session!.Id}/calibration/solve");
+        calibrated = calibration.Ok;
+        calibrationText = $"focal length {calibration.Focal:F0} px, RMS {calibration.Rms:F2} px, on held-out photos {calibration.HeldOutRms:F2} px";
+        status = calibration.Ok ? $"Calibrated: {calibrationText}." : $"Calibration refused: {calibration.Reason}";
+    });
+
+    private async Task ToggleTurn()
+    {
+        if (turning)
+        {
+            turning = false;
+            return;
+        }
+        turning = true;
+        result = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        await Guard(async () =>
+        {
+            await EnsureCamera();
+            while (turning && !disposed)
+            {
+                var sent = await Send("photos");
+                if (!sent.Ok) throw new InvalidOperationException(sent.Error);
+                views = sent.Views;
+                status = $"{sent.CoveredDegrees:F0}° of 360° · {sent.Views} views" + (sent.Reason is null ? "" : $" · {sent.Reason}");
+                turnSeconds = clock.Elapsed.TotalSeconds;
+                if (sent.CoveredDegrees >= 359.9f) break;
+                StateHasChanged();
+                await Task.Delay(400);
+            }
+        }, keepBusy: false);
+        turning = false;
+    }
+
+    private async Task Reconstruct() => await Guard(async () =>
+    {
+        status = "Reconstructing: this may take a minute…";
+        StateHasChanged();
+        result = await Call<Result>(HttpMethod.Post, $"api/sessions/{session!.Id}/reconstruct");
+        status = "Model ready: drag to turn it.";
+        StateHasChanged();
+        await viewerModule!.InvokeVoidAsync("show", viewer, $"api/sessions/{session.Id}/mesh.obj", session.Key);
+    });
+
+    private async Task Delete() => await Guard(async () =>
+    {
+        turning = false;
+        using var request = Request(HttpMethod.Delete, $"api/sessions/{session!.Id}");
+        using var response = await Http.SendAsync(request);
+        await cameraModule!.InvokeVoidAsync("stop");
+        session = null;
+        result = null;
+        calibrated = false;
+        calibrationViews = views = 0;
+        status = "Session deleted.";
+    });
+
+    private HttpRequestMessage Request(HttpMethod method, string url)
+    {
+        var request = new HttpRequestMessage(method, url);
+        if (session is not null) request.Headers.Add("X-Session-Key", session.Key);
+        return request;
+    }
+
+    private async Task<T> Call<T>(HttpMethod method, string url)
+    {
+        using var request = Request(method, url);
+        using var response = await Http.SendAsync(request);
+        if (!response.IsSuccessStatusCode)
+        {
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                session = null;
+                calibrated = false;
+                calibrationViews = views = 0;
+            }
+            var failure = await response.Content.ReadFromJsonAsync<Failure>(Json);
+            throw new InvalidOperationException(failure?.Error ?? $"Error {(int)response.StatusCode}");
+        }
+        return (await response.Content.ReadFromJsonAsync<T>(Json))!;
+    }
+
+    private async Task Guard(Func<Task> action, bool keepBusy = true)
+    {
+        error = null;
+        busy = keepBusy;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JSException or JsonException or TaskCanceledException)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        turning = false;
+        if (cameraModule is not null) await cameraModule.InvokeVoidAsync("stop");
+    }
+}

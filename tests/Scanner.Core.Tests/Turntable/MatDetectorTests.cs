@@ -49,6 +49,20 @@ public class MatDetectorTests
     }
 
     [Fact]
+    public void Drops_the_dots_that_the_piece_faked_whatever_the_focal_length()
+    {
+        // Marks on the piece beside the ring get named as the dots they hide: a few of them, up to 20 px off.
+        var pose = CameraOnMat(90, 38, 0.32f);
+        var dots = Enumerable.Range(0, 33).Select(i => new MatDot(i, Project(pose, TurntableMat.DotPosition(i)))).ToList();
+        dots[7] = dots[7] with { Pixel = dots[7].Pixel + new Vector2(21, -5) };
+        dots[11] = dots[11] with { Pixel = dots[11].Pixel + new Vector2(-2, -3) };
+
+        var kept = MatPose.OnOnePlane(dots);
+
+        Assert.Equal(dots.Select(d => d.Index).Except([7, 11]), kept.Select(d => d.Index));
+    }
+
+    [Fact]
     public void Finds_nothing_in_a_photo_without_the_mat()
     {
         var pixels = new byte[640 * 480];

@@ -1,0 +1,174 @@
+@page "/"
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<PageTitle>Scan3D · Diagnostics</PageTitle>
+<h1>Diagnostics</h1>
+
+<section>
+    <h2>Detected capabilities</h2>
+    @if (caps is null)
+    {
+        <p>Checking…</p>
+    }
+    else
+    {
+        <dl>
+            <dt>Secure context (HTTPS)</dt><dd>@Yes(caps.SecureContext)</dd>
+            <dt>Opened from the Home Screen</dt><dd>@Yes(caps.Standalone)</dd>
+            <dt>Camera (getUserMedia)</dt><dd>@Yes(caps.GetUserMedia)</dd>
+            <dt>navigator.xr</dt><dd>@Yes(caps.WebXr)</dd>
+            <dt>immersive-ar</dt><dd>@Yes(caps.ImmersiveAr)</dd>
+            <dt>Browser</dt><dd class="small">@caps.UserAgent</dd>
+        </dl>
+    }
+</section>
+
+<section>
+    <h2>Camera preview</h2>
+    <video @ref="video" playsinline muted></video>
+    <p>
+        <button @onclick="StartCamera">@(camera?.Running == true ? "Restart" : "Start camera")</button>
+        <button @onclick="StopCamera" disabled="@(camera?.Running != true)">Stop</button>
+    </p>
+    @if (cameraError is not null)
+    {
+        <p class="error">@cameraError</p>
+    }
+    @if (camera is not null)
+    {
+        <p>@(camera.Running ? "Running" : "Stopped") · @camera.Frames frames · @camera.Width × @camera.Height · @camera.Label</p>
+    }
+</section>
+
+<section>
+    <h2>WebXR test</h2>
+    <p>Takes 20 seconds: aim at a table and move the phone slowly.</p>
+    <label><input type="checkbox" @bind="simulateNoDepth" /> Simulate missing depth</label>
+    <label><input type="checkbox" @bind="simulateReject" /> Simulate XR refusal</label>
+    <button @ref="xrButton" data-no-depth="@(simulateNoDepth ? "1" : "0")" data-reject="@(simulateReject ? "1" : "0")">
+        Start XR test
+    </button>
+    <div @ref="overlay" class="xr-overlay">
+        @if (xr is not null)
+        {
+            <p>Views @xr.Views · pose @xr.Pose · RGB @xr.Rgb · depth @xr.Depth · all three @xr.All</p>
+            @if (!xr.Done)
+            {
+                <button data-xr-end>End</button>
+            }
+        }
+    </div>
+    @if (xr is { Done: true })
+    {
+        <dl>
+            <dt>Error</dt><dd>@(xr.Error ?? "none")</dd>
+            <dt>Granted features</dt><dd>@string.Join(", ", xr.EnabledFeatures)</dd>
+            <dt>Depth</dt><dd>@(xr.DepthUsage ?? "-") @xr.DepthFormat @xr.DepthSize</dd>
+            <dt>rawValueToMeters</dt><dd>@(xr.RawValueToMeters?.ToString("G4") ?? "-")</dd>
+            <dt>RGB image</dt><dd>@(xr.RgbSize ?? "-")</dd>
+            <dt>Views / duration</dt><dd>@xr.Views in @xr.Seconds.ToString("F1") s</dd>
+            <dt>Pose · RGB · depth</dt><dd>@xr.Pose · @xr.Rgb · @xr.Depth</dd>
+            <dt>All at once</dt><dd>@xr.All (pose+RGB: @xr.PoseAndRgb)</dd>
+        </dl>
+    }
+</section>
+
+<section>
+    <h2>Recommended mode</h2>
+    <p><strong>@CaptureDecision.Name(Decision.Mode)</strong>: @Decision.Reason.</p>
+    @if (Decision.Mode != CaptureMode.Photo)
+    {
+        <p>XR capture is not built yet: scan with <a href="scan">photos</a> for now.</p>
+    }
+    <button @onclick="CopyReport">Copy report</button> @copied
+</section>
+
+@code {
+    private sealed record Capabilities(bool SecureContext, bool Standalone, bool GetUserMedia, bool WebXr, bool ImmersiveAr,
+        string UserAgent);
+    private sealed record CameraState(bool Running, int Frames, int Width, int Height, string Label, int Orientation, string? Error);
+    private sealed record Started(bool Ok, string? Error);
+
+    private ElementReference video, overlay, xrButton;
+    private IJSObjectReference? cameraModule, xrModule;
+    private DotNetObjectReference<Diagnostics>? self;
+    private Capabilities? caps;
+    private CameraState? camera;
+    private XrStats? xr;
+    private string? cameraError, copied;
+    private bool simulateNoDepth, simulateReject, disposed;
+
+    private (CaptureMode Mode, string Reason) Decision => CaptureDecision.Decide(caps?.ImmersiveAr, xr is { Done: true } ? xr : null);
+
+    private static string Yes(bool value) => value ? "yes" : "no";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/camera.js");
+        xrModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/xr.js");
+        caps = await xrModule.InvokeAsync<Capabilities>("probe");
+        self = DotNetObjectReference.Create(this);
+        await xrModule.InvokeVoidAsync("bind", xrButton, overlay, self);
+        StateHasChanged();
+        _ = Poll();
+    }
+
+    private async Task Poll()
+    {
+        while (!disposed)
+        {
+            await Task.Delay(500);
+            if (disposed || cameraModule is null || camera is null) continue;
+            camera = await cameraModule!.InvokeAsync<CameraState>("state");
+            cameraError = camera.Error ?? cameraError;
+            StateHasChanged();
+        }
+    }
+
+    private async Task StartCamera()
+    {
+        cameraError = null;
+        var started = await cameraModule!.InvokeAsync<Started>("start", video);
+        cameraError = started.Error;
+        camera = await cameraModule!.InvokeAsync<CameraState>("state");
+    }
+
+    private async Task StopCamera()
+    {
+        await cameraModule!.InvokeVoidAsync("stop");
+        camera = await cameraModule!.InvokeAsync<CameraState>("state");
+    }
+
+    [JSInvokable]
+    public async Task OnXrStats(XrStats stats)
+    {
+        xr = stats;
+        if (camera is not null) camera = await cameraModule!.InvokeAsync<CameraState>("state");
+        StateHasChanged();
+    }
+
+    private async Task CopyReport()
+    {
+        var report = JsonSerializer.Serialize(new { caps, camera, xr, mode = Decision.Mode.ToString(), Decision.Reason },
+            new JsonSerializerOptions { WriteIndented = true });
+        try
+        {
+            await JS.InvokeVoidAsync("navigator.clipboard.writeText", report);
+            copied = "Copied";
+        }
+        catch (JSException)
+        {
+            copied = "The browser did not allow copying";
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (xrModule is not null) await xrModule.InvokeVoidAsync("end");
+        if (cameraModule is not null) await cameraModule!.InvokeVoidAsync("stop");
+        self?.Dispose();
+    }
+}

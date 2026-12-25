@@ -23,7 +23,7 @@ public static class MatDetector
         if (blobs.Count < TurntableMat.WindowLength) return [];
         var ring = FitRing(blobs);
         if (ring is null) return [];
-        return Identify(ring.Value.Centre, ring.Value.Normalize, ring.Value.Members);
+        return MatPose.OnOnePlane(Identify(ring.Value.Centre, ring.Value.Normalize, ring.Value.Members));
     }
 
     internal readonly record struct Blob(Vector2 Centre, float Area, bool Hole);

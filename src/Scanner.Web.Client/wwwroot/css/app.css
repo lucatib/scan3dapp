@@ -1,0 +1,22 @@
+:root { color-scheme: dark; }
+body { margin: 0 auto; max-width: 40rem; padding: env(safe-area-inset-top) 1rem 2rem; background: #10151c; color: #e6ebf0;
+       font: 16px/1.45 system-ui, sans-serif; }
+nav { display: flex; gap: 1rem; padding: .75rem 0; }
+a { color: #8cc4ff; }
+nav a.active { font-weight: 700; text-decoration: none; }
+h1 { font-size: 1.4rem; } h2 { font-size: 1.1rem; }
+video, .viewer { width: 100%; background: #000; border-radius: .5rem; }
+video { max-height: 55vh; }
+.viewer { height: 60vh; touch-action: none; }
+button, select, input { font: inherit; padding: .55rem .9rem; margin: .25rem .25rem .25rem 0; border-radius: .4rem;
+       border: 1px solid #3a4654; background: #1c2530; color: inherit; }
+input[type=number] { width: 7rem; }
+input[type=checkbox] { margin-right: .4rem; }
+button:disabled { opacity: .45; }
+label { display: block; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .2rem .8rem; }
+dt { opacity: .7; } dd { margin: 0; overflow-wrap: anywhere; }
+.small { font-size: .8rem; opacity: .75; }
+.error { color: #ff9a8a; }
+.xr-overlay:fullscreen, .xr-overlay:-webkit-full-screen { background: transparent; }
+#blazor-error-ui { display: none; position: fixed; bottom: 0; left: 0; right: 0; padding: .8rem; background: #7a2b22; }
