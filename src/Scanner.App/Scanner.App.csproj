@@ -2,7 +2,8 @@
 
 	<PropertyGroup>
 		<!-- iOS builds only on a Mac (or with a paired Mac, EnableIos=true): elsewhere the target would fail the build. -->
-		<TargetFrameworks>net10.0-android</TargetFrameworks>
+		<!-- IosOnly=true: a Mac without the Android workload (.github/workflows/ios.yml). -->
+		<TargetFrameworks Condition="'$(IosOnly)' != 'true'">net10.0-android</TargetFrameworks>
 		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('windows'))">$(TargetFrameworks);net10.0-windows10.0.19041.0</TargetFrameworks>
 		<TargetFrameworks Condition="$([MSBuild]::IsOSPlatform('osx')) or '$(EnableIos)' == 'true'">$(TargetFrameworks);net10.0-ios</TargetFrameworks>
 
