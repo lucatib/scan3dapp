@@ -1,35 +1,117 @@
 # Scan3D
 
-A .NET 10 / .NET MAUI app that turns an Android phone or a LiDAR iPhone into a 3D scanner, with the goal of producing
-**STEP (B-Rep) solids that open as editable bodies in CAD tools such as Autodesk Fusion**, not just point
-clouds or meshes.
+Scan3D turns a phone into a 3D scanner. The goal is **STEP (B-Rep) solids that open as editable bodies in CAD tools such
+as Autodesk Fusion**, not just point clouds or meshes. Today it produces meshes.
+
+It comes as two apps:
+
+- **Scan3D web app**: one installable web app (PWA) for **both Android and iPhone**. It scans with the camera, so it
+  needs no LiDAR and no store.
+- **Scan3D iPhone app**: an additional native app, **only for iPhone**, for what a web page cannot reach: the **LiDAR** and
+  **TrueDepth** sensors. The web app links to it; the two exchange no data.
 
 Website: [qbtapp.com/scan3d](https://qbtapp.com/scan3d/)
 
-> **Status: work in progress.** The phone app scans an object on a table into a **textured, closed mesh** in a
-> few seconds, with a live preview of the surface while scanning. Primitive detection, B-Rep and STEP export exist
-> as tested libraries but are **not yet wired into the app**. See [What works today](#what-works-today).
+> **Status: work in progress.** Neither app has been tested on a real phone yet. The photo reconstruction was developed
+> and tested on a phone with the [native Android app](#native-android-app), which is still in this repository.
+
+| | Built from | State |
+|---|---|---|
+| **Web app** (Android, iPhone) | `Scanner.Web`, `Scanner.Web.Client` | Full scans pass on synthetic pictures; not yet run on a phone |
+| **iPhone app** (LiDAR, TrueDepth) | `Scanner.App`, iOS target | Builds and starts in the iPhone simulator; its sensor modes have not run on a device |
+| **Native Android app** | `Scanner.App`, Android target | Handheld scan tested on a Galaxy S23 Ultra; its printed-mat mode has not run on a device |
+| **STEP export** | `Scanner.Brep` | Tested library, not yet wired into any app |
 
 ## Scan modes
 
-The app opens on a mode selection page; each way of scanning is its own mode, offered where the phone can do it.
+Each way of scanning is its own mode, picked on the app's start page. The web app offers only what the browser can do; the
+iPhone app lists all its modes on every iPhone, whatever sensors it has.
 
-| Mode | Phone | Geometry from | Poses from |
+| App | Mode | Phone | Geometry from | Poses from |
+|---|---|---|---|---|
+| Web | **Turntable · printed mat** | Any iPhone or Android phone | Photo stereo in a TSDF, on the server | The dots of the printed mat, which also calibrate the camera |
+| Web | **Walk around · AR** | Chrome on an ARCore phone | Photo stereo in a TSDF, on the server | WebXR, refined from the photos |
+| iPhone | **Handheld · LiDAR** | iPhone with LiDAR | ARKit's scene mesh, cut around the target above the table | ARKit |
+| iPhone | **Turntable · TrueDepth** | iPhone with the front TrueDepth camera | TrueDepth depth in a 1 mm TSDF | ICP of each depth frame against the piece fused so far |
+| iPhone | **Turntable · LiDAR** | iPhone with LiDAR, on the [motorised turntable](https://github.com/lucatib/scan3d_turntable) | LiDAR depth in a 1.5 mm TSDF, in the platter's frame | The platter's dot ring; ICP while it is hidden |
+| Native Android | **Handheld · AR** | Android with ARCore depth | Photo stereo in a TSDF, space carving, on the phone | ARCore, refined from the photos |
+| Native Android | **Turntable · printed mat** | Android | Photo stereo in a TSDF, on the phone | The dots of the printed mat |
+
+On an iPhone, the web app's start page also shows **LiDAR and TrueDepth · iPhone app**, a `scan3d://` link that opens the
+iPhone app if it is installed.
+
+## Web app
+
+`Scanner.Web.Client` is the Blazor WebAssembly app that runs in the browser; `Scanner.Web` is the ASP.NET Core server that
+serves it and does the reconstruction.
+
+- **Turntable · printed mat** (`/scan`): the browser does not report the lens, so `MatCalibration` first finds the focal
+  length and principal point from 6 or more photos of the mat at different tilts, checked on held-out ones. A turn of
+  the mat then gives the mesh, shown with its size, RMS, views and time.
+- **Walk around · AR** (`/walk`): WebXR gives the camera image with its pose, and rough depth points where it can; the
+  server refines the poses and reconstructs (`XrScan`). Without readable camera images it sends the user to the printed
+  mat.
+- **Diagnostics** (`/diagnostics`): what the browser offers, a camera preview with its frame count, and a 20 s WebXR test
+  that counts the views carrying pose, readable RGB and CPU depth at the same time.
+- **Photos** travel to the server as grayscale and stay in its memory only: a random key per session, at most 4 sessions,
+  deleted after 30 idle minutes or with **Delete photos and session**. The resulting mesh is untextured.
+
+### Printed mat
+
+The mat is a ring of 36 dots, filled or with a hole, read as a code in which any 7 neighbours in a row (either way round)
+are unique. `MatDetector` finds the dots and which ones they are; `MatPose` turns them into the camera pose in the mat's
+frame, in metres, so the scan has true scale. There are two sizes:
+
+| Ring | Page | Where to get it | Used by |
 |---|---|---|---|
-| **Handheld · AR** | Android (ARCore depth) | Photo stereo in a TSDF, space carving | ARCore, refined from the photos |
-| **Handheld · LiDAR** | iPhone Pro (LiDAR) | ARKit's scene mesh, cut around the target above the table | ARKit |
-| **Turntable · TrueDepth** | iPhone (front TrueDepth) | TrueDepth depth in a 1 mm TSDF | ICP of each depth frame against the piece fused so far |
-| **Turntable · LiDAR** | iPhone Pro (rear camera + LiDAR), on the [motorised turntable](https://github.com/lucatib/scan3d_turntable) | LiDAR depth in a 1.5 mm TSDF, in the platter's frame | The platter's dot ring in every camera image; ICP while it is hidden |
-| **Web · printed mat** | Any phone with a browser ([Web app](#web-app)) | As the printed mat, on the server | The dots of the printed mat; the camera is calibrated from the mat too |
-| **Web · walk around** | Chrome on an ARCore phone ([Web app](#web-app)) | As the handheld Android mode, on the server | WebXR, refined from the photos |
-| **Turntable · printed mat** | Android | Photo stereo in a TSDF, as handheld | The dots of a printed mat, in every photo (exact, true scale) |
+| Ø 176 mm | 200 mm, fits A4 | Web app, or [docs/turntable-mat.svg](docs/turntable-mat.svg) | Web app (default) |
+| Ø 210 mm | 240 mm, needs A3 | Web app, or the native Android app's share button | Web app, native Android app; also the ring on the motorised turntable |
 
-The reconstruction pattern below is the handheld Android mode's, the one tested on a phone. The iPhone modes and the
-mat turntable are tested on synthetic data only so far (see [Turntable modes](#turntable-modes)).
+Print at 100 % and check the ring with a ruler: the wrong size gives the wrong scale. The native Android app assumes
+210 mm, although its share button says A4.
 
-## Reconstruction pattern
+## iPhone app
 
-The phones this is built for have no depth sensor: ARCore's depth is estimated from camera motion, and on real scans
+The iOS target of `Scanner.App` (`Platforms/iOS`), for iOS 15 or later. It is not in the App Store.
+
+- **Handheld · LiDAR**: ARKit's scene mesh is cut around the target, with depth frames and photos saved in the
+  [session format](#session-format) and the model textured from the photos.
+- **Turntable · TrueDepth** (`TurntableFusion`): the phone stands still, screen towards the piece about 25 cm away. The table is
+  the plane with nothing behind it in the first frame; it and everything beyond 12 cm of the target are cut away, so
+  only the turning piece is left. Point-to-plane ICP (`RigidAligner`) aligns each frame to the points fused so far,
+  starting from the last frame's motion; frames that fit badly are skipped. The model comes out upright, standing on
+  y = 0, and a photo every 15° of turn textures it.
+- **Turntable · LiDAR** (`LidarMatTurntable`): the phone stands still on the stand of the
+  [motorised turntable](https://github.com/lucatib/scan3d_turntable), back towards the platter, whose black inserts are the mat's dot ring.
+  AVFoundation's LiDAR depth camera gives synchronized depth and camera images; each image is posed from the ring
+  (as the printed mat), so the depth goes straight into a TSDF in the platter's frame, the platter and everything
+  beyond 10 cm of its axis cut away. A ring pose whose platter the depth puts more than 6 mm off y = 0 is refused (a
+  misread ring). While the ring is hidden, ICP against the points fused so far carries the pose on from the last
+  one, predicted by the turn rate; the next ring pose removes any drift. A photo every 10° (ring poses only)
+  textures the model.
+- **Preview**: the finished model in SceneKit.
+
+## Native Android app
+
+The Android target of `Scanner.App`. The handheld scan gives a **textured, closed mesh** in a few seconds, all on the
+phone, with a live view of the surface while scanning.
+
+- **Handheld · AR**: a crosshair and Start / Pause / Resume / Finish. Start picks the **target** under the crosshair
+  (ARCore hit test). Depth frames are accumulated at ~5 Hz (5 mm voxels, 0.10–1.50 m, ARCore confidence) once three
+  frames agree on the surface height, and are saved.
+- **Turntable · printed mat** (`MatTurntableScan`): the mat is posed in every photo, a photo is kept every 5° of turn,
+  and Finish runs the voxel reconstruction and texturing on them.
+- **Preview**: the textured model (drag to rotate, pinch to zoom), or the point cloud when there is no model.
+
+`Scanner.App` also builds for Windows, where its views only show a placeholder message.
+
+## Reconstruction from photos
+
+This is the pipeline of the native Android app's **Handheld · AR** mode, the one tested on a phone. The web app's
+**Walk around · AR** follows the same approach on the server, with WebXR in place of ARCore and no live surface; the
+printed-mat modes share the geometry step, with the poses read from the mat.
+
+Most Android phones have no depth sensor: ARCore's depth is estimated from camera motion, and on real scans
 it put the table up to 2 cm off and drifted over a loop around the object. So ARCore only **locates** the object;
 the **photos** measure it.
 
@@ -84,66 +166,7 @@ ARCore ─► photo + pose (every 0.5 s) ─► corners, sharpness ─► pose r
 
 If the photos give no usable surface, the scan falls back to the ARCore depth cloud cut from the table.
 
-## What works today
-
-### Phone app (`Scanner.App`)
-- **Mode selection** start page (see [Scan modes](#scan-modes)).
-- **Live AR scan** with a crosshair and Start / Pause / Resume / Finish. Start picks the **target** under the
-  crosshair (ARCore hit test). Depth frames are accumulated at ~5 Hz (5 mm voxels, 0.10–1.50 m, ARCore confidence)
-  once three frames agree on the surface height, and are saved.
-- **Live photogrammetry** while scanning: refined poses, and the lit surface of the object over the camera image.
-- **Finish** builds the textured, closed mesh described above.
-- **Preview page**: the textured model (drag to rotate, pinch to zoom); the point cloud when there is no model.
-- Every scan is saved as a session folder on the device (see [Session format](#session-format)).
-
-- **iPhone** (`Platforms/iOS`, built only on a Mac or with a paired Mac): the LiDAR handheld scan (ARKit scene
-  mesh plus LiDAR depth and photos into the same session format, photo-patch texture), the TrueDepth and LiDAR
-  turntables, and a SceneKit preview of the model. Compiles; not yet run on a device.
-- **Printed-mat turntable** on Android: the mat is posed in every photo, a photo is kept every 5° of turn, and Finish
-  runs the voxel reconstruction and texturing on them. Not yet run on a device.
-
-The Windows target builds, but its views only show a placeholder message: scanning and the 3D preview are phone-only.
-
-### Turntable modes
-- **TrueDepth** (`TurntableFusion`): the phone stands still, screen towards the piece about 25 cm away. The table is
-  the plane with nothing behind it in the first frame; it and everything beyond 12 cm of the target are cut away, so
-  only the turning piece is left. Point-to-plane ICP (`RigidAligner`) aligns each frame to the points fused so far,
-  starting from the last frame's motion; frames that fit badly are skipped. The model comes out upright, standing on
-  y = 0, and a photo every 15° of turn textures it.
-- **Printed mat** (`TurntableMat`, `MatDetector`, `MatPose`, `MatTurntableScan`): print
-  [docs/turntable-mat.svg](docs/turntable-mat.svg) at 100 % on A4 (the app can also share it). It is a ring of 36 dots,
-  filled or with a hole, read as a code in which any 7 neighbours in a row (either way round) are unique. The detector
-  finds dark disc-shaped blobs, the ellipse most lie on, their order around it and, from runs of 7 or more, which dots
-  they are; a homography and Gauss-Newton on the reprojection give the camera pose in the mat's frame, in metres. The
-  piece stands inside the dashed circle.
-- **LiDAR** (`LidarMatTurntable`, iPhone): the phone stands still on the stand of the
-  [motorised turntable](https://github.com/lucatib/scan3d_turntable), back towards the platter, whose black inserts are the mat's dot ring.
-  AVFoundation's LiDAR depth camera gives synchronized depth and camera images; each image is posed from the ring
-  (as the printed mat), so the depth goes straight into a TSDF in the platter's frame, the platter and everything
-  beyond 10 cm of its axis cut away. A ring pose whose platter the depth puts more than 6 mm off y = 0 is refused (a
-  misread ring). While the ring is hidden, ICP against the points fused so far carries the pose on from the last
-  one, predicted by the turn rate; the next ring pose removes any drift. A photo every 10° (ring poses only)
-  textures the model.
-
-### Web app
-`Scanner.Web` is an installable web app (Blazor WebAssembly, no store) with its ASP.NET Core reconstruction backend, for
-iPhone and Android. Tested on synthetic pictures only, not yet on a phone. The start page offers the modes the browser
-can do:
-- **Walk around · AR** (`/walk`, Chrome on an ARCore phone): WebXR gives the camera image with its pose, and rough depth
-  points where it can; the server refines the poses and reconstructs as the handheld Android mode does (`XrScan`).
-  Without readable camera images it sends the user to the printed mat.
-- **LiDAR and TrueDepth** (iPhone): a link (`scan3d://`) that opens the phone app, if installed. Safari gives web pages
-  neither sensor.
-- **Diagnostics** (`/diagnostics`): what the browser offers, a camera preview with its frame count, and a 20 s WebXR test that counts
-  the views carrying pose, readable RGB and CPU depth at the same time, with the reason for falling back to photos.
-- **Turntable · printed mat** (`/scan`, any phone): the browser does not report the lens, so `MatCalibration` finds focal length and principal point
-  from 6 or more photos of the mat at different tilts, checked on held-out ones. A turn of the mat then gives the mesh,
-  shown with its size, RMS, views and time.
-- Photos travel as grayscale and stay in the server's memory: a random key per session, 4 sessions, 30 idle minutes.
-- [docs/turntable-mat.svg](docs/turntable-mat.svg) has a Ø 176 mm ring, but `TurntableMat` now describes the platter's
-  Ø 210 mm one. The web app asks which was printed; the Android mode assumes 210 mm.
-
-### Libraries (platform-independent, `net10.0`, unit tested)
+## Libraries (platform-independent, `net10.0`, unit tested)
 | Project | Contents |
 |---|---|
 | `Scanner.Capture` | `DepthFrame` / `CameraIntrinsics` / `PhotoView`, ARCore pose and intrinsics conversions, depth back-projection, voxel point accumulator, support-plane fit, object isolation, PLY read/write, session writer/reader, binary frame codec, textured model OBJ/MTL read/write, `.scan` zip export, live-scan state machine |
@@ -151,15 +174,17 @@ can do:
 | `Scanner.Brep` | B-Rep model (vertices, edges, loops, faces, solid) with a validator, builders for **convex polyhedra** (from planes) and **tubes** (cylinder with optional coaxial hole), and a **STEP AP214 writer** (ISO 10303-21, millimetres) |
 | `Scanner.Desktop` | `scan3d-process`: reprocesses a session or `.scan` file on a PC (the earlier point-cloud pipeline, not yet the voxel/texture one) |
 
-### Known limits
+## Known limits
+
+Seen with the native Android app, the one tested on a phone:
 - Shiny or transparent objects (a metal-and-glass jar) give the photos nothing to match.
 - Moving fast blurs the photos, and coming very close makes the object fill the frame. Both are handled (blurred photos
   are skipped, close crops are scaled down) but cost detail.
 - A thin fringe of floor can remain where few photos saw the table beside the object; the underside is untextured.
 - The live surface appears about 10 s into the scan (it waits for three depth maps to agree).
 
-### Not implemented yet
-- Running primitive detection / B-Rep / STEP from the app, and exporting or sharing files from the phone (GLB is planned).
+## Not implemented yet
+- Running primitive detection / B-Rep / STEP from the apps, and exporting or sharing models from them (GLB is planned).
 - Cones, spheres, B-spline (organic) surfaces, general (non-convex) solids.
 - Full-resolution stills for the turntable modes (both use video-rate camera images, up to 1920 px), Mac Catalyst,
   desktop reprocessing UI.
@@ -171,7 +196,8 @@ treat them as the roadmap, not a description of the current code.
 ## Repository layout
 
 ```
-Scan3D.slnx                 Solution with the libraries and tests (the app is built separately)
+Scan3D.slnx                 Solution with the libraries, web app and tests (Scanner.App is built separately)
+.github/workflows/ios.yml   Builds the iPhone app on GitHub's Macs
 Directory.Build.props       Nullable, latest C#, TreatWarningsAsErrors for every project
 src/
   Scanner.Capture/          Capture model, point clouds, sessions        (no dependencies)
@@ -180,7 +206,7 @@ src/
   Scanner.Desktop/          scan3d-process, PC reprocessing tool         (→ Core)
   Scanner.Web/              Web backend: sessions, calibration, reconstruction (→ Core, Web.Client)
   Scanner.Web.Client/       Blazor WebAssembly app; camera, WebXR and viewer in wwwroot/js
-  Scanner.App/              .NET MAUI app, Android + iOS + Windows       (→ Capture, Core)
+  Scanner.App/              .NET MAUI app: iPhone app, native Android app (→ Capture, Core)
     Platforms/Android/      ARCore session, depth/camera readers, GLES renderers (camera, points, live surface,
                             textured model), the mat turntable camera
     Platforms/iOS/          ARKit LiDAR scan (mesh, depth, photos), TrueDepth and LiDAR depth capture, SceneKit preview
@@ -191,31 +217,58 @@ tests/
   Scanner.Desktop.Tests/    xUnit
   Scanner.Web.Tests/        xUnit, incl. a synthetic scan through the web API
 docs/
+  superpowers/              Design specs and plans
   arcore-binding-notes.md   Notes on the ARCore .NET binding and its quirks
-  turntable-mat.svg         The printed turntable mat (A4, print at 100 %)
+  turntable-mat.svg         Printed mat, Ø 176 mm ring (fits A4, print at 100 %)
 ```
 
 ## Requirements
 
-- **.NET SDK 10** (developed with 10.0.401).
-- For the app: the .NET MAUI workloads (`dotnet workload install maui-android maui-windows`) and the Android SDK.
-- For scanning: an **Android 7.0+ (API 24) phone that supports ARCore with the Depth API**, with
-  Google Play Services for AR installed (the app prompts for it), or an **iPhone with LiDAR** (12 Pro or later Pro,
-  iOS 15+) for the LiDAR and TrueDepth modes.
-- For the iPhone build: a Mac with Xcode (or a Mac paired with Visual Studio on Windows) and the `ios` workload.
-
-The ARCore binding is [`Vapolia.Google.ARCore`](https://www.nuget.org/packages/Vapolia.Google.ARCore) 1.47.1,
-referenced only for the Android target.
+- **To build**: the **.NET SDK 10** (developed with 10.0.401). `Scanner.App` also needs the .NET MAUI workloads
+  (`dotnet workload install maui-android maui-windows`) and the Android SDK.
+- **Web app**: a current browser on Android or iPhone, and a trusted HTTPS address for the server: browsers open the camera only
+  on a secure page. **Walk around · AR** needs Chrome on an ARCore phone.
+- **iPhone app**: iOS 15 or later, and an iPhone with LiDAR or the front TrueDepth camera, depending on the mode. Building
+  it needs a Mac with Xcode, or [GitHub's Macs](#iphone-app-1).
+- **Native Android app**: Android 7.0+ (API 24) on a phone that supports ARCore with the Depth API, with Google Play
+  Services for AR (the app prompts for it). The ARCore binding is
+  [`Vapolia.Google.ARCore`](https://www.nuget.org/packages/Vapolia.Google.ARCore) 1.47.1.
 
 ## Build and test
 
-Libraries and tests (any OS with the .NET 10 SDK):
+All projects build with warnings treated as errors. Libraries, web app and tests:
 
 ```bash
 dotnet test Scan3D.slnx
 ```
 
-Android app: build a Release APK (the reconstruction is several times slower in Debug), then install it over the
+### Web app
+
+```bash
+dotnet run --project src/Scanner.Web
+```
+
+It listens on `http://localhost:5039`. `localhost` counts as secure, a phone needs a trusted HTTPS address.
+
+### iPhone app
+
+Without a Mac, run the **iPhone app** workflow. It builds on GitHub's Macs, starts the app in the simulator and leaves the
+artifact `Scan3D-iPhone-unsigned`, an `.ipa` to sign with your own Apple ID:
+
+```bash
+gh workflow run ios.yml
+```
+
+On a Mac the `net10.0-ios` target is added automatically. On Windows it needs a paired Mac and `-p:EnableIos=true`
+(without a Mac, `-t:Compile` still type-checks the iOS code):
+
+```bash
+dotnet build src/Scanner.App -f net10.0-ios -p:EnableIos=true
+```
+
+### Native Android app
+
+Build a Release APK (the reconstruction is several times slower in Debug), then install it over the
 existing app on a connected device (USB or Wi-Fi debugging):
 
 ```bash
@@ -235,36 +288,45 @@ adb exec-out run-as com.scan3d.scanner tar -cf - -C files sessions > sessions.ta
 
 (`exec-out`, not `shell`: `adb shell` translates line endings and corrupts binary files.)
 
-iPhone app without a Mac: run the **iPhone app** workflow on GitHub (`gh workflow run ios.yml`). It builds on GitHub's
-Macs, starts the app in the simulator and leaves an unsigned `.ipa` to sign with your own Apple ID.
-
-iPhone app: the `net10.0-ios` target is added automatically on a Mac; on Windows it needs a paired Mac and
-`-p:EnableIos=true` (without a Mac, `-t:Compile` still type-checks the iOS code):
-
-```bash
-dotnet build src/Scanner.App -f net10.0-ios -p:EnableIos=true
-```
-
-Web app (`localhost` counts as secure; a phone needs a trusted HTTPS address):
-
-```bash
-dotnet run --project src/Scanner.Web
-```
-
 Windows placeholder build:
 
 ```bash
 dotnet build src/Scanner.App -f net10.0-windows10.0.19041.0
 ```
 
-All projects build with warnings treated as errors.
+## Using the apps
 
-## Using the app
+Objects with print or texture work best for every photo mode; shiny or transparent ones do not.
 
-Pick a mode on the start page. **Handheld** (below) works on every supported phone.
+### Web app
 
+Open the server's address on the phone; to install it, use the browser's **Add to Home Screen**.
+
+**Turntable · printed mat**:
+1. Choose the ring size, print the mat at 100 % and press **Start**.
+2. With the mat still, take at least 6 photos from different heights, some low and some from nearly above, then press
+   **Calibrate**. Keep the same lens, zoom and phone orientation from here on.
+3. Put the phone on a stand with the whole ring in view and the piece inside the ring. Press **Start the turn**, turn the
+   mat through a full turn, then press **Stop** and **Reconstruct**.
+
+**Walk around · AR**: press **Start walking**, keep the piece under the crosshair while you go all the way round it, then
+press **Finish** and **Reconstruct**.
+
+### iPhone app
+
+**Handheld · LiDAR**: aim the crosshair at the piece on a table, press **Start**, walk around it, then **Finish**.
+
+**Turntable · TrueDepth**: stand the phone about 25 cm from the piece, screen towards it, crosshair on the
+piece; press **Start**, turn the piece one full turn without your hand in view (a turntable is best), then **Finish**.
+
+**Turntable · LiDAR**: put the phone on the turntable's stand, back towards the platter, tilted so the
+whole dot ring is in view (about 25 cm, 30° down), and the piece inside the groove. The status says when the ring is
+found; press **Start**, run the turntable through a full turn (the status counts the degrees covered), then **Finish**.
+
+### Native Android app
+
+**Handheld · AR**:
 1. Put the object on a table and open the app; grant camera permission and install ARCore services if asked.
-   Objects with print or texture work best; shiny or transparent ones do not.
 2. Move the phone a little so ARCore tracks, aim the crosshair at the object and press **Start**.
 3. Walk slowly around the object, keeping it in view, about 30–50 cm away. After about 10 s its surface appears over
    the camera image and grows as you go round. If the status line says the photos are blurred, move slower.
@@ -272,21 +334,14 @@ Pick a mode on the start page. **Handheld** (below) works on every supported pho
 
 Leaving the scan page before pressing Finish discards the unfinished session.
 
-**Turntable · printed mat** (Android): print the mat, put the piece inside the dashed circle and the phone on a stand
+**Turntable · printed mat**: print the Ø 210 mm mat, put the piece inside the dashed circle and the phone on a stand
 with the whole ring in view (about 30 cm away, looking down at 25–40°). The status says when the mat is found; press
 **Start**, turn the mat slowly or in small steps through a full turn (the status counts the degrees covered), then
 **Finish**.
 
-**Turntable · LiDAR** (iPhone Pro): put the phone on the turntable's stand, back towards the platter, tilted so the
-whole dot ring is in view (about 25 cm, 30° down), and the piece inside the groove. The status says when the ring is
-found; press **Start**, run the turntable through a full turn (the status counts the degrees covered), then **Finish**.
-
-**Turntable · TrueDepth** (iPhone): stand the phone about 25 cm from the piece, screen towards it, crosshair on the
-piece; press **Start**, turn the piece one full turn without your hand in view (a turntable is best), then **Finish**.
-
 ## Session format
 
-Each scan is a folder under the app's data directory (`<AppData>/sessions/<id>/`):
+`Scanner.App` saves each scan as a folder under its data directory (`<AppData>/sessions/<id>/`):
 
 | Path | Contents |
 |---|---|
@@ -294,7 +349,7 @@ Each scan is a folder under the app's data directory (`<AppData>/sessions/<id>/`
 | `model.obj` + `model.mtl` | The textured model (metres, world frame, +Y up): one material per photo used, pointing at `photos/NNNNNN.jpg`, so the folder opens as a textured mesh in Blender, MeshLab and other OBJ viewers |
 | `points.ply` | The model's vertices, or the isolated ARCore depth cloud when the photos gave no model |
 | `frames/NNNNNN.frame` | Binary depth frame: `S3DF` magic, intrinsics, timestamp, camera→world matrix, depth as uint16 mm, optional confidence bytes (little-endian) |
-| `photos/NNNNNN.jpg` + `.json` | Camera photo with its intrinsics, camera→world pose (ARCore's, not refined), timestamp and display rotation |
+| `photos/NNNNNN.jpg` + `.json` | Camera photo with its intrinsics, camera→world pose (on Android handheld, ARCore's, not refined), timestamp and display rotation |
 
 The manifest `PhotoPointCount` is the number of model vertices (0 for a depth-only result); older sessions default to
 zero and remain readable.
