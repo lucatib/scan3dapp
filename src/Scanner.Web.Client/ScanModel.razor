@@ -1,0 +1,49 @@
+@inject IJSRuntime JS
+
+@* The finished model: its size (and error, when the true size is given), its quality, and a view to turn it. *@
+<dl>
+    <dt>Width</dt><dd>@Measure(Result.WidthMm, trueWidth)</dd>
+    <dt>Depth</dt><dd>@Measure(Result.DepthMm, trueDepth)</dd>
+    <dt>Height</dt><dd>@Measure(Result.HeightMm, trueHeight)</dd>
+    <dt>Including stray edges</dt><dd>@Result.FullWidthMm.ToString("F1") × @Result.FullDepthMm.ToString("F1") × @Result.FullHeightMm.ToString("F1") mm</dd>
+    <dt>Accepted views</dt><dd>@Result.Views</dd>
+    <dt>RMS</dt><dd>@Result.MedianRms.ToString("F2")@(Result.MaxRms is { } max ? $" median, {max:F2} highest" : "") px</dd>
+    @ChildContent
+    <dt>Reconstruction</dt><dd>@Result.Seconds.ToString("F0") s, @Result.Triangles triangles</dd>
+</dl>
+<canvas @ref="canvas" class="viewer"></canvas>
+<p><button @onclick="Save">Save the model (OBJ, metres)</button></p>
+<fieldset>
+    <legend>True size of the piece in mm (optional, to see the error)</legend>
+    <label>Width <input type="number" inputmode="decimal" @bind="trueWidth" /></label>
+    <label>Depth <input type="number" inputmode="decimal" @bind="trueDepth" /></label>
+    <label>Height <input type="number" inputmode="decimal" @bind="trueHeight" /></label>
+</fieldset>
+
+@code {
+    [Parameter, EditorRequired] public required ScanResult Result { get; set; }
+    [Parameter, EditorRequired] public required ScanServer Server { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+
+    private ElementReference canvas;
+    private IJSObjectReference? viewer;
+    private ScanResult? shown;
+    private double? trueWidth, trueDepth, trueHeight;
+
+    private static string Measure(float measured, double? real) => real is > 0
+        ? $"{measured:F1} mm (error {measured - real.Value:+0.0;-0.0} mm)"
+        : $"{measured:F1} mm";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ReferenceEquals(shown, Result) || Server.Session is null) return;
+        shown = Result;
+        viewer ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/viewer.js");
+        await viewer.InvokeVoidAsync("show", canvas, Server.Url("mesh.obj"), Server.Session.Key);
+    }
+
+    private async Task Save()
+    {
+        if (viewer is not null) await viewer.InvokeVoidAsync("save", canvas);
+    }
+}

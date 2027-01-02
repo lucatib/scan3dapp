@@ -21,7 +21,26 @@ public sealed class ScanSession(string id, string key, float ringRadius)
 
     /// <summary>For each kept photo, in the order of <see cref="MatTurntableScan.Views"/>.</summary>
     public List<PhotoInfo> Photos { get; } = new();
+
+    /// <summary>The walk-around scan, when photos come with a WebXR pose instead of the mat.</summary>
+    public XrScan Xr { get; } = new();
+
     public TriangleMesh? Mesh { get; set; }
+}
+
+/// <summary>Size and quality of a finished mesh, millimetres.</summary>
+/// <param name="MaxRms">Null for a walk, whose photos are fitted together.</param>
+public sealed record MeshReport(int Triangles, float WidthMm, float DepthMm, float HeightMm, float FullWidthMm,
+    float FullDepthMm, float FullHeightMm, int Views, float MedianRms, float? MaxRms, double Seconds)
+{
+    /// <param name="onMat">The mesh stands on the mat at y = 0; otherwise its own lowest point is the floor.</param>
+    public static MeshReport Of(TriangleMesh mesh, bool onMat, int views, float medianRms, float? maxRms, double seconds)
+    {
+        var size = MeshSize.Of(mesh, 0.01f, onMat);
+        var full = MeshSize.Of(mesh, 0, onMat);
+        return new MeshReport(mesh.TriangleCount, size.Width * 1000, size.Depth * 1000, size.Height * 1000,
+            full.Width * 1000, full.Depth * 1000, full.Height * 1000, views, medianRms, maxRms, seconds);
+    }
 }
 
 public sealed record PhotoInfo(double TimestampMs, int Orientation, float AngleDegrees, float RmsPixels);

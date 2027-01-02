@@ -28,13 +28,15 @@ const views = new WeakMap();
 export async function show(canvas, url, key) {
     const response = await fetch(url, { headers: { 'X-Session-Key': key } });
     if (!response.ok) throw new Error('Mesh not available');
+    const obj = await response.text();
     const vertices = [], triangles = [];
-    for (const line of (await response.text()).split('\n')) {
+    for (const line of obj.split('\n')) {
         const [kind, a, b, c] = line.split(' ');
         if (kind === 'v') vertices.push([+a, +b, +c]);
         else if (kind === 'f') for (const i of [a, b, c]) triangles.push(...vertices[i - 1]);
     }
     const view = views.get(canvas) ?? create(canvas);
+    view.obj = obj;
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
     for (const v of vertices)
         for (let i = 0; i < 3; i++) { low[i] = Math.min(low[i], v[i]); high[i] = Math.max(high[i], v[i]); }
@@ -43,6 +45,14 @@ export async function show(canvas, url, key) {
     view.count = triangles.length / 3;
     view.gl.bufferData(view.gl.ARRAY_BUFFER, new Float32Array(triangles), view.gl.STATIC_DRAW);
     view.draw();
+}
+
+export function save(canvas) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([views.get(canvas).obj], { type: 'model/obj' }));
+    link.download = 'scan3d.obj';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
 }
 
 function create(canvas) {
@@ -96,6 +106,7 @@ function create(canvas) {
         view.draw();
     });
     canvas.addEventListener('wheel', e => { e.preventDefault(); view.zoom *= Math.exp(-e.deltaY * 0.001); view.draw(); }, { passive: false });
+    new ResizeObserver(() => view.draw()).observe(canvas); // a turned phone
     views.set(canvas, view);
     return view;
 }

@@ -21,6 +21,7 @@ The app opens on a mode selection page; each way of scanning is its own mode, of
 | **Turntable · TrueDepth** | iPhone (front TrueDepth) | TrueDepth depth in a 1 mm TSDF | ICP of each depth frame against the piece fused so far |
 | **Turntable · LiDAR** | iPhone Pro (rear camera + LiDAR), on the [motorised turntable](https://github.com/lucatib/scan3d_turntable) | LiDAR depth in a 1.5 mm TSDF, in the platter's frame | The platter's dot ring in every camera image; ICP while it is hidden |
 | **Web · printed mat** | Any phone with a browser ([Web app](#web-app)) | As the printed mat, on the server | The dots of the printed mat; the camera is calibrated from the mat too |
+| **Web · walk around** | Chrome on an ARCore phone ([Web app](#web-app)) | As the handheld Android mode, on the server | WebXR, refined from the photos |
 | **Turntable · printed mat** | Android | Photo stereo in a TSDF, as handheld | The dots of a printed mat, in every photo (exact, true scale) |
 
 The reconstruction pattern below is the handheld Android mode's, the one tested on a phone. The iPhone modes and the
@@ -125,12 +126,17 @@ The Windows target builds, but its views only show a placeholder message: scanni
   textures the model.
 
 ### Web app
-`Scanner.Web` is an installable web app (Blazor WebAssembly, no store) with its ASP.NET Core reconstruction backend.
-Tested on synthetic pictures only, not yet on a phone.
-- **Diagnostics** (`/`): what the browser offers, a camera preview with its frame count, and a 20 s WebXR test that counts
+`Scanner.Web` is an installable web app (Blazor WebAssembly, no store) with its ASP.NET Core reconstruction backend, for
+iPhone and Android. Tested on synthetic pictures only, not yet on a phone. The start page offers the modes the browser
+can do:
+- **Walk around · AR** (`/walk`, Chrome on an ARCore phone): WebXR gives the camera image with its pose, and rough depth
+  points where it can; the server refines the poses and reconstructs as the handheld Android mode does (`XrScan`).
+  Without readable camera images it sends the user to the printed mat.
+- **LiDAR and TrueDepth** (iPhone): a link (`scan3d://`) that opens the phone app, if installed. Safari gives web pages
+  neither sensor.
+- **Diagnostics** (`/diagnostics`): what the browser offers, a camera preview with its frame count, and a 20 s WebXR test that counts
   the views carrying pose, readable RGB and CPU depth at the same time, with the reason for falling back to photos.
-  Capturing with WebXR is not built.
-- **Scan** (`/scan`): the browser does not report the lens, so `MatCalibration` finds focal length and principal point
+- **Turntable · printed mat** (`/scan`, any phone): the browser does not report the lens, so `MatCalibration` finds focal length and principal point
   from 6 or more photos of the mat at different tilts, checked on held-out ones. A turn of the mat then gives the mesh,
   shown with its size, RMS, views and time.
 - Photos travel as grayscale and stay in the server's memory: a random key per session, 4 sessions, 30 idle minutes.
@@ -228,6 +234,9 @@ adb exec-out run-as com.scan3d.scanner tar -cf - -C files sessions > sessions.ta
 ```
 
 (`exec-out`, not `shell`: `adb shell` translates line endings and corrupts binary files.)
+
+iPhone app without a Mac: run the **iPhone app** workflow on GitHub (`gh workflow run ios.yml`). It builds on GitHub's
+Macs, starts the app in the simulator and leaves an unsigned `.ipa` to sign with your own Apple ID.
 
 iPhone app: the `net10.0-ios` target is added automatically on a Mac; on Windows it needs a paired Mac and
 `-p:EnableIos=true` (without a Mac, `-t:Compile` still type-checks the iOS code):

@@ -1,0 +1,40 @@
+@page "/"
+@inject IJSRuntime JS
+
+<PageTitle>Scan3D</PageTitle>
+<h1>Scan3D</h1>
+<p>How do you want to scan?</p>
+
+<a class="mode" href="scan">
+    <strong>Turntable · printed mat</strong>
+    <span>Any phone, iPhone or Android. Phone on a stand; the piece turns on a printed mat, which gives the scale.</span>
+</a>
+@if (caps?.ImmersiveAr == true)
+{
+    <a class="mode" href="walk">
+        <strong>Walk around · AR</strong>
+        <span>The piece stands still and you walk around it. Chrome on an ARCore phone.</span>
+    </a>
+}
+@if (caps?.Ios == true)
+{
+    <a class="mode" href="scan3d://open">
+        <strong>LiDAR and TrueDepth · iPhone app</strong>
+        <span>Opens the separate Scan3D app, if it is installed: a web page cannot read these sensors.</span>
+    </a>
+}
+<p class="small"><a href="diagnostics">Diagnostics</a>: what this browser offers.</p>
+
+@code {
+    private sealed record Capabilities(bool ImmersiveAr, bool Ios);
+
+    private Capabilities? caps;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await using var module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/xr.js");
+        caps = await module.InvokeAsync<Capabilities>("probe");
+        StateHasChanged();
+    }
+}

@@ -1,0 +1,53 @@
+# Builds the iPhone app on GitHub's Macs: no Mac needed. The .ipa is unsigned; sign it with your own Apple ID to install it.
+name: iPhone app
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+    steps:
+      - uses: actions/checkout@v4
+      # The iOS workload accepts only the Xcode of its own version.
+      - run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - run: dotnet workload install maui-ios
+      - run: dotnet workload list
+      - name: App for the simulator
+        run: dotnet build src/Scanner.App -f net10.0-ios -c Debug -r iossimulator-arm64
+      - name: Start it in the simulator, then open it again from its link
+        run: |
+          app=$(find src/Scanner.App/bin/Debug -name '*.app' -type d | head -1)
+          device=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\(([0-9A-F-]{36})\)' | grep -oE '[0-9A-F-]{36}')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl install "$device" "$app"
+          xcrun simctl launch "$device" com.scan3d.scanner
+          sleep 15
+          mkdir -p shots
+          xcrun simctl io "$device" screenshot shots/started.png
+          xcrun simctl terminate "$device" com.scan3d.scanner
+          xcrun simctl openurl "$device" scan3d://open
+          sleep 15
+          xcrun simctl io "$device" screenshot shots/link.png
+          xcrun simctl spawn "$device" launchctl list | grep com.scan3d.scanner
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: shots
+      - name: App for the iPhone, unsigned
+        run: |
+          dotnet build src/Scanner.App -f net10.0-ios -c Release -r ios-arm64 -p:EnableCodeSigning=false
+          app=$(find src/Scanner.App/bin/Release -name '*.app' -type d | head -1)
+          mkdir -p ipa/Payload
+          cp -R "$app" ipa/Payload/
+          cd ipa && zip -qry Scan3D-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Scan3D-iPhone-unsigned
+          path: ipa/Scan3D-unsigned.ipa

@@ -1,0 +1,129 @@
+@page "/walk"
+@inject IJSRuntime JS
+@inject HttpClient Http
+@implements IAsyncDisposable
+
+<PageTitle>Scan3D · Walk around</PageTitle>
+<h1>Walk-around scan</h1>
+<p>
+    The piece stands still on a table, with print or texture on it and around it. Keep it on the cross and walk slowly all
+    the way around, 30–40 cm away, once low and once higher. Needs Chrome on an ARCore phone.
+</p>
+<p class="small">
+    Photos (grayscale) are sent to the server this page comes from, kept in memory only, and deleted after 30 idle
+    minutes or with “Delete”.
+</p>
+
+@if (error is not null)
+{
+    <p class="error">@error</p>
+}
+<p role="status">@status</p>
+
+<div hidden="@(server.Session is not null)">
+    <button @ref="start">Start walking</button>
+</div>
+<div @ref="overlay" class="xr-overlay">
+    @if (walk is { Running: true })
+    {
+        <div class="crosshair">+</div>
+        <div class="xr-panel">
+            <p>@walk.CoveredDegrees.ToString("F0")° of 360° · @walk.Views photos@(walk.DepthPoints > 0 ? " · depth" : "")</p>
+            <p>@(walk.CoveredDegrees >= ClosedDegrees ? "All the way around: finish, or go around once more at another height." : walk.Message)</p>
+            <button data-xr-end>Finish</button>
+        </div>
+    }
+</div>
+
+@if (server.Session is not null && walk is { Running: false })
+{
+    <button @onclick="Reconstruct" disabled="@(busy || walk.Views < 8)">Reconstruct (@walk.Views photos)</button>
+    <button @onclick="Delete" disabled="@busy">Delete photos and session</button>
+}
+@if (result is not null)
+{
+    <ScanModel Result="result" Server="server" />
+}
+
+@code {
+    /// <summary>A gap this small between photos still shows every side.</summary>
+    private const float ClosedDegrees = 330;
+
+    public sealed record WalkState(string? Id, string? Key, bool Running, int Views, float CoveredDegrees, int DepthPoints,
+        string? Message, string? Error);
+
+    private ElementReference start, overlay;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<Walk>? self;
+    private ScanServer server = null!;
+    private WalkState? walk;
+    private ScanResult? result;
+    private string status = "";
+    private string? error;
+    private bool busy;
+
+    protected override void OnInitialized() => server = new ScanServer(Http);
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/walk.js");
+        self = DotNetObjectReference.Create(this);
+        await module.InvokeVoidAsync("bind", start, overlay, self);
+    }
+
+    [JSInvokable]
+    public void OnWalk(WalkState state)
+    {
+        walk = state;
+        error = state.Error;
+        if (state is { Id: { } id, Key: { } key }) server.Session = new ServerSession(id, key);
+        if (!state.Running && state.Id is not null)
+            status = state.Views < 8 ? "Too few photos: delete and start again."
+                : state.CoveredDegrees < ClosedDegrees
+                    ? $"The photos cover {state.CoveredDegrees:F0}° of the way around: the missing side will come out wrong."
+                    : "Photos complete.";
+        StateHasChanged();
+    }
+
+    private Task Reconstruct() => Guard(async () =>
+    {
+        status = "Reconstructing: this may take a minute…";
+        StateHasChanged();
+        result = await server.Post<ScanResult>(server.Url("reconstruct"));
+        status = "Model ready: drag to turn it.";
+    });
+
+    private Task Delete() => Guard(async () =>
+    {
+        await server.Delete();
+        walk = null;
+        result = null;
+        status = "Session deleted.";
+    });
+
+    private async Task Guard(Func<Task> action)
+    {
+        error = null;
+        busy = true;
+        try
+        {
+            await action();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException or TaskCanceledException)
+        {
+            error = ex.Message;
+            status = "";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module is not null) await module.InvokeVoidAsync("end");
+        self?.Dispose();
+    }
+}

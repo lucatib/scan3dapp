@@ -17,7 +17,7 @@
 }
 <p role="status">@status</p>
 
-@if (session is null)
+@if (server.Session is null)
 {
     <label>Printed mat
         <select @bind="ringDiameter">
@@ -45,79 +45,55 @@ else
     </p>
     <button @onclick="ToggleTurn" disabled="@busy">@(turning ? "Stop" : "Start the turn")</button>
     <button @onclick="Reconstruct" disabled="@(busy || turning || views < 3)">Reconstruct (@views views)</button>
-    <fieldset>
-        <legend>True size of the piece in mm (optional)</legend>
-        <label>Width <input type="number" inputmode="decimal" @bind="trueWidth" /></label>
-        <label>Depth <input type="number" inputmode="decimal" @bind="trueDepth" /></label>
-        <label>Height <input type="number" inputmode="decimal" @bind="trueHeight" /></label>
-    </fieldset>
 }
 
 @if (result is not null)
 {
-    <dl>
-        <dt>Width</dt><dd>@Measure(result.WidthMm, trueWidth)</dd>
-        <dt>Depth</dt><dd>@Measure(result.DepthMm, trueDepth)</dd>
-        <dt>Height</dt><dd>@Measure(result.HeightMm, trueHeight)</dd>
-        <dt>Including stray edges</dt><dd>@result.FullWidthMm.ToString("F1") × @result.FullDepthMm.ToString("F1") × @result.FullHeightMm.ToString("F1") mm</dd>
-        <dt>Accepted views</dt><dd>@result.Views</dd>
-        <dt>RMS median / highest</dt><dd>@result.MedianRms.ToString("F2") / @result.MaxRms.ToString("F2") px</dd>
+    <ScanModel Result="result" Server="server">
         <dt>Calibration</dt><dd>@calibrationText</dd>
-        <dt>Time</dt><dd>turn @turnSeconds.ToString("F0") s, reconstruction @result.Seconds.ToString("F0") s</dd>
-        <dt>Triangles</dt><dd>@result.Triangles</dd>
-    </dl>
+        <dt>Turn</dt><dd>@turnSeconds.ToString("F0") s</dd>
+    </ScanModel>
 }
-<canvas @ref="viewer" class="viewer" hidden="@(result is null)"></canvas>
 
-@if (session is not null)
+@if (server.Session is not null)
 {
     <p><button @onclick="Delete" disabled="@busy">Delete photos and session</button></p>
 }
 
 @code {
-    private sealed record Session(string Id, string Key);
     private sealed record Started(bool Ok, string? Error);
     private sealed record Sent(bool Ok, string? Error, bool Kept, int Dots, int Views, float CoveredDegrees, string? Reason);
     private sealed record Calibration(bool Ok, float? Focal, float Rms, float HeldOutRms, int Views, string? Reason);
-    private sealed record Result(int Triangles, float WidthMm, float DepthMm, float HeightMm, float FullWidthMm,
-        float FullDepthMm, float FullHeightMm, int Views, float MedianRms, float MaxRms, double Seconds);
-    private sealed record Failure(string? Error);
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
-    private ElementReference video, viewer;
-    private IJSObjectReference? cameraModule, viewerModule;
-    private Session? session;
-    private Result? result;
+    private ElementReference video;
+    private IJSObjectReference? cameraModule;
+    private ScanServer server = null!;
+    private ScanResult? result;
     private string ringDiameter = "176";
     private string status = "";
     private string? error, calibrationText;
     private bool busy, calibrated, turning, disposed;
     private int calibrationViews, views;
     private double turnSeconds;
-    private double? trueWidth, trueDepth, trueHeight;
 
-    private static string Measure(float measured, double? real) => real is > 0
-        ? $"{measured:F1} mm (error {measured - real.Value:+0.0;-0.0} mm)"
-        : $"{measured:F1} mm";
+    protected override void OnInitialized() => server = new ScanServer(Http);
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
         if (!firstRender) return;
         cameraModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/camera.js");
-        viewerModule = await JS.InvokeAsync<IJSObjectReference>("import", "./js/viewer.js");
     }
 
     private async Task Start() => await Guard(async () =>
     {
         var started = await cameraModule!.InvokeAsync<Started>("start", video);
         if (!started.Ok) throw new InvalidOperationException(started.Error);
-        session = await Call<Session>(HttpMethod.Post, $"api/sessions?ringDiameterMm={ringDiameter}");
+        server.Session = await server.Post<ServerSession>($"api/sessions?ringDiameterMm={ringDiameter}");
         status = "Keep the whole dot ring in view.";
     });
 
     private async Task<Sent> Send(string what) =>
-        await cameraModule!.InvokeAsync<Sent>("send", $"api/sessions/{session!.Id}/{what}", session.Key);
+        await cameraModule!.InvokeAsync<Sent>("send", server.Url(what), server.Session!.Key);
 
     /// <summary>After an interruption (call, background, denied permission) the camera is opened again.</summary>
     private async Task EnsureCamera()
@@ -139,7 +115,7 @@ else
 
     private async Task Calibrate() => await Guard(async () =>
     {
-        var calibration = await Call<Calibration>(HttpMethod.Post, $"api/sessions/{session!.Id}/calibration/solve");
+        var calibration = await server.Post<Calibration>(server.Url("calibration/solve"));
         calibrated = calibration.Ok;
         calibrationText = $"focal length {calibration.Focal:F0} px, RMS {calibration.Rms:F2} px, on held-out photos {calibration.HeldOutRms:F2} px";
         status = calibration.Ok ? $"Calibrated: {calibrationText}." : $"Calibration refused: {calibration.Reason}";
@@ -177,48 +153,25 @@ else
     {
         status = "Reconstructing: this may take a minute…";
         StateHasChanged();
-        result = await Call<Result>(HttpMethod.Post, $"api/sessions/{session!.Id}/reconstruct");
+        result = await server.Post<ScanResult>(server.Url("reconstruct"));
         status = "Model ready: drag to turn it.";
-        StateHasChanged();
-        await viewerModule!.InvokeVoidAsync("show", viewer, $"api/sessions/{session.Id}/mesh.obj", session.Key);
     });
 
     private async Task Delete() => await Guard(async () =>
     {
         turning = false;
-        using var request = Request(HttpMethod.Delete, $"api/sessions/{session!.Id}");
-        using var response = await Http.SendAsync(request);
+        await server.Delete();
         await cameraModule!.InvokeVoidAsync("stop");
-        session = null;
         result = null;
-        calibrated = false;
-        calibrationViews = views = 0;
+        Forget();
         status = "Session deleted.";
     });
 
-    private HttpRequestMessage Request(HttpMethod method, string url)
+    /// <summary>A new session calibrates again.</summary>
+    private void Forget()
     {
-        var request = new HttpRequestMessage(method, url);
-        if (session is not null) request.Headers.Add("X-Session-Key", session.Key);
-        return request;
-    }
-
-    private async Task<T> Call<T>(HttpMethod method, string url)
-    {
-        using var request = Request(method, url);
-        using var response = await Http.SendAsync(request);
-        if (!response.IsSuccessStatusCode)
-        {
-            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
-            {
-                session = null;
-                calibrated = false;
-                calibrationViews = views = 0;
-            }
-            var failure = await response.Content.ReadFromJsonAsync<Failure>(Json);
-            throw new InvalidOperationException(failure?.Error ?? $"Error {(int)response.StatusCode}");
-        }
-        return (await response.Content.ReadFromJsonAsync<T>(Json))!;
+        calibrated = false;
+        calibrationViews = views = 0;
     }
 
     private async Task Guard(Func<Task> action, bool keepBusy = true)
@@ -232,6 +185,7 @@ else
         catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JSException or JsonException or TaskCanceledException)
         {
             error = ex.Message;
+            if (server.Session is null) Forget(); // the server dropped it
         }
         finally
         {

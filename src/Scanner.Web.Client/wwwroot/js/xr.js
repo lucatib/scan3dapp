@@ -16,6 +16,7 @@ export async function probe() {
         getUserMedia: !!navigator.mediaDevices?.getUserMedia,
         webXr: !!navigator.xr,
         immersiveAr,
+        ios: /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1),
         userAgent: navigator.userAgent,
     };
 }

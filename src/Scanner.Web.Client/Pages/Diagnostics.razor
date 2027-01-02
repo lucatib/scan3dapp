@@ -1,4 +1,4 @@
-@page "/"
+@page "/diagnostics"
 @inject IJSRuntime JS
 @implements IAsyncDisposable
 
@@ -77,10 +77,16 @@
 <section>
     <h2>Recommended mode</h2>
     <p><strong>@CaptureDecision.Name(Decision.Mode)</strong>: @Decision.Reason.</p>
-    @if (Decision.Mode != CaptureMode.Photo)
-    {
-        <p>XR capture is not built yet: scan with <a href="scan">photos</a> for now.</p>
-    }
+    <p>
+        @if (Decision.Mode == CaptureMode.Photo)
+        {
+            <a href="scan">Scan with the printed mat</a>
+        }
+        else
+        {
+            <a href="walk">Scan walking around the piece</a>
+        }
+    </p>
     <button @onclick="CopyReport">Copy report</button> @copied
 </section>
 
