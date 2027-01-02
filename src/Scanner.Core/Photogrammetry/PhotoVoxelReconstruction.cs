@@ -24,11 +24,15 @@ namespace Scanner.Core.Photogrammetry;
 /// <param name="MaxCropPixels">Longest side of a reference crop; a larger one (a photo taken close to the piece) is averaged
 /// down. That bounds the cost of a depth map, and keeps the depth steps near a pixel of disparity: close up, the box spans
 /// a depth range the step cap could only cover coarsely, and coarse steps matched wrongly.</param>
+/// <param name="MinAgreeing">How many other depth maps must confirm a depth. With many maps, two agree on a wrong one by
+/// chance.</param>
+/// <param name="AgreeTolerance">How close those depths must be, as a share of the distance.</param>
+/// <param name="SmoothingRounds">Rounds of <see cref="MeshCleanup.Smooth"/> on the finished piece.</param>
 /// <param name="Stereo">Matching settings; <see cref="StereoOptions.DepthSamples"/> is replaced per depth map.</param>
 public sealed record VoxelReconstructionOptions(int ReferenceViews = 12, int Neighbours = 4, float VoxelSize = 0.003f,
     float TruncationVoxels = 4, float BoxPadding = 0.03f, int MinDepthSamples = 24, int MaxDepthSamples = 96,
     float MinWeight = 2, float MaxHalfWidth = 0.10f, bool Carve = true, float PieceMargin = 0.025f,
-    int MaxCropPixels = 256, StereoOptions? Stereo = null);
+    int MaxCropPixels = 256, int MinAgreeing = 2, float AgreeTolerance = 0.01f, int SmoothingRounds = 0, StereoOptions? Stereo = null);
 
 /// <summary>The reconstructed piece: a surface mesh cut from the table (<paramref name="Surface"/> is before the cut), the table plane it was cut at,
 /// and the world box that was searched.</summary>
@@ -78,7 +82,7 @@ public static class PhotoVoxelReconstruction
         }
         if (maps.Count < 3) return null;
 
-        var filtered = DepthMapFusion.Filter(maps);
+        var filtered = DepthMapFusion.Filter(maps, options.MinAgreeing, options.AgreeTolerance);
         log?.WriteLine($"  cross-checked, {clock.ElapsedMilliseconds} ms");
         var carvingMaps = new List<(PhotoView View, float[] Depth)>();
         var volume = new TsdfVolume(options.VoxelSize, options.TruncationVoxels * options.VoxelSize);
@@ -110,6 +114,7 @@ public static class PhotoVoxelReconstruction
         var result = MeshCleanup.Piece(mesh, target, plane, 2 * options.VoxelSize);
         if (options.Carve && plane is { } carvedOn)
             MeshCleanup.FlattenOnto(result, carvedOn, 2.5f * options.VoxelSize); // a flat base and a clean bottom edge
+        if (options.SmoothingRounds > 0) MeshCleanup.Smooth(result, options.SmoothingRounds, options.Carve ? plane : null);
         log?.WriteLine($"  mesh {mesh.Positions.Count} vertices, table {plane}, piece {result.Positions.Count} vertices, {clock.ElapsedMilliseconds} ms");
         return new VoxelReconstruction(result, mesh, plane, boxMin, boxMax, maps.Count);
     }

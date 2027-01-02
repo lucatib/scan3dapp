@@ -1,24 +1,26 @@
-// Draws the OBJ flat shaded; drag to turn, wheel or pinch to zoom.
+// Draws the OBJ smoothly shaded; drag to turn, wheel or pinch to zoom.
 const vertex = `#version 300 es
-in vec3 position;
+in vec3 position, normal;
 uniform float yaw, pitch, scale, aspect;
 uniform vec3 centre;
-out vec3 seen;
-void main() {
-    vec3 p = (position - centre) * scale;
+out vec3 facing;
+vec3 turn(vec3 p) {
     float c = cos(yaw), s = sin(yaw);
     p = vec3(c * p.x + s * p.z, p.y, c * p.z - s * p.x);
     c = cos(pitch); s = sin(pitch);
-    p = vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
-    seen = p;
+    return vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
+}
+void main() {
+    vec3 p = turn((position - centre) * scale);
+    facing = turn(normal);
     gl_Position = vec4(p.x / aspect, p.y, -p.z * 0.3, 1.0);
 }`;
 const fragment = `#version 300 es
 precision highp float;
-in vec3 seen;
+in vec3 facing;
 out vec4 colour;
 void main() {
-    vec3 n = normalize(cross(dFdx(seen), dFdy(seen)));
+    vec3 n = normalize(facing);
     float light = 0.25 + 0.75 * max(dot(n, normalize(vec3(0.3, 0.5, 1.0))), 0.0);
     colour = vec4(vec3(0.55, 0.75, 0.95) * light, 1.0);
 }`;
@@ -29,12 +31,20 @@ export async function show(canvas, url, key) {
     const response = await fetch(url, { headers: { 'X-Session-Key': key } });
     if (!response.ok) throw new Error('Mesh not available');
     const obj = await response.text();
-    const vertices = [], triangles = [];
+    const vertices = [], faces = [];
     for (const line of obj.split('\n')) {
         const [kind, a, b, c] = line.split(' ');
         if (kind === 'v') vertices.push([+a, +b, +c]);
-        else if (kind === 'f') for (const i of [a, b, c]) triangles.push(...vertices[i - 1]);
+        else if (kind === 'f') faces.push([a - 1, b - 1, c - 1]);
     }
+    const normals = vertices.map(() => [0, 0, 0]); // the average of the faces around each vertex, by area
+    for (const face of faces) {
+        const [p, q, r] = face.map(i => vertices[i]);
+        const u = q.map((x, i) => x - p[i]), v = r.map((x, i) => x - p[i]);
+        const normal = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        for (const i of face) for (let axis = 0; axis < 3; axis++) normals[i][axis] += normal[axis] * 1e6;
+    }
+    const points = faces.flat().flatMap(i => [...vertices[i], ...normals[i]]);
     const view = views.get(canvas) ?? create(canvas);
     view.obj = obj;
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
@@ -42,8 +52,8 @@ export async function show(canvas, url, key) {
         for (let i = 0; i < 3; i++) { low[i] = Math.min(low[i], v[i]); high[i] = Math.max(high[i], v[i]); }
     view.centre = low.map((v, i) => (v + high[i]) / 2);
     view.scale = 1.4 / Math.max(...high.map((v, i) => v - low[i]));
-    view.count = triangles.length / 3;
-    view.gl.bufferData(view.gl.ARRAY_BUFFER, new Float32Array(triangles), view.gl.STATIC_DRAW);
+    view.count = points.length / 6;
+    view.gl.bufferData(view.gl.ARRAY_BUFFER, new Float32Array(points), view.gl.STATIC_DRAW);
     view.draw();
 }
 
@@ -67,9 +77,11 @@ function create(canvas) {
     gl.linkProgram(program);
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    const position = gl.getAttribLocation(program, 'position');
-    gl.enableVertexAttribArray(position);
-    gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0);
+    for (const [name, offset] of [['position', 0], ['normal', 12]]) {
+        const attribute = gl.getAttribLocation(program, name);
+        gl.enableVertexAttribArray(attribute);
+        gl.vertexAttribPointer(attribute, 3, gl.FLOAT, false, 24, offset);
+    }
     gl.enable(gl.DEPTH_TEST);
     const uniform = name => gl.getUniformLocation(program, name);
 

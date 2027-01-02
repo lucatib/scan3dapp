@@ -127,7 +127,7 @@ public static class ScanApi
                             clock.Elapsed.TotalSeconds));
                     }
                     if (session.Scan.Views.Count < 3) return Problem(409, "Too few photos of the mat.");
-                    var reconstruction = session.Scan.Reconstruct();
+                    var reconstruction = session.Scan.Reconstruct(session.Scan.FineOptions);
                     if (reconstruction is null || reconstruction.Mesh.TriangleCount == 0)
                         return Problem(422, "The photos gave no surface: the piece needs print or texture.");
                     var rms = session.Photos.Select(p => p.RmsPixels).Order().ToList();

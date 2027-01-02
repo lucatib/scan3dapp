@@ -110,6 +110,57 @@ public static class MeshCleanup
         }
     }
 
+    /// <summary>
+    /// Takes the matching noise off the surface (Taubin): every round moves each vertex towards the average of its
+    /// neighbours, then back out slightly further, so that the noise goes and the piece does not shrink. The vertices on
+    /// <paramref name="table"/> stay, which keeps the base flat.
+    /// </summary>
+    public static void Smooth(TriangleMesh mesh, int rounds, FittedSupportPlane? table = null)
+    {
+        const float In = 0.5f, Out = -0.53f;
+        int n = mesh.Positions.Count;
+        var neighbours = new HashSet<int>[n];
+        for (int i = 0; i < n; i++) neighbours[i] = [];
+        for (int t = 0; t < mesh.Indices.Count; t += 3)
+        for (int side = 0; side < 3; side++)
+        {
+            int a = mesh.Indices[t + side], b = mesh.Indices[t + (side + 1) % 3];
+            neighbours[a].Add(b);
+            neighbours[b].Add(a);
+        }
+        var current = mesh.Positions.ToArray();
+        var fixedVertex = current.Select(p => table is { } s && p.Y - s.HeightAt(p.X, p.Z) < 1e-4f).ToArray();
+        var next = new Vector3[n];
+        for (int pass = 0; pass < 2 * rounds; pass++)
+        {
+            float step = pass % 2 == 0 ? In : Out;
+            Parallel.For(0, n, i =>
+            {
+                next[i] = current[i];
+                if (fixedVertex[i] || neighbours[i].Count == 0) return;
+                var sum = Vector3.Zero;
+                foreach (int j in neighbours[i]) sum += current[j];
+                next[i] += step * (sum / neighbours[i].Count - current[i]);
+            });
+            (current, next) = (next, current);
+        }
+
+        var normals = new Vector3[n];
+        for (int t = 0; t < mesh.Indices.Count; t += 3)
+        {
+            int a = mesh.Indices[t], b = mesh.Indices[t + 1], c = mesh.Indices[t + 2];
+            var normal = Vector3.Cross(current[b] - current[a], current[c] - current[a]); // weighted by area
+            normals[a] += normal;
+            normals[b] += normal;
+            normals[c] += normal;
+        }
+        for (int i = 0; i < n; i++)
+        {
+            mesh.Positions[i] = current[i];
+            if (normals[i].LengthSquared() > 0) mesh.Normals[i] = Vector3.Normalize(normals[i]);
+        }
+    }
+
     private static (int, int, int) Cell(Vector3 p, float size) =>
         ((int)MathF.Floor(p.X / size), (int)MathF.Floor(p.Y / size), (int)MathF.Floor(p.Z / size));
 }

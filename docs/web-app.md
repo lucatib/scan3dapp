@@ -5,7 +5,8 @@ serves it and does the reconstruction.
 
 - **Turntable · printed mat** (`/scan`): the browser does not report the lens, so `MatCalibration` first finds the focal
   length and principal point from 6 or more photos of the mat at different tilts, checked on held-out ones. A turn of
-  the mat then gives the mesh, shown with its size, RMS, views and time.
+  the mat then gives the mesh, shown with its size, RMS, views and time. The server uses finer settings than a phone
+  (`MatTurntableScan.FineOptions`: up to 36 depth maps, 2 mm voxels, a smoothed surface).
 - **Walk around · AR** (`/walk`): WebXR gives the camera image with its pose, and rough depth points where it can; the
   server refines the poses and reconstructs (`XrScan`). Without readable camera images it sends the user to the printed
   mat.

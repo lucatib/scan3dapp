@@ -64,6 +64,14 @@ public sealed class MatTurntableScan
         _angles.RemoveAt(_angles.Count - 1);
     }
 
+    /// <summary>For a computer rather than a phone: three times the depth maps, finer voxels, up to four maps to confirm a depth
+    /// (fewer on few photos) and a smoothed surface. About three times slower than the default.</summary>
+    public VoxelReconstructionOptions FineOptions => new(ReferenceViews: 36, MaxDepthSamples: 128, VoxelSize: 0.002f,
+        TruncationVoxels: 5, MaxHalfWidth: FreeRadius + 0.02f, MinWeight: 2, MaxCropPixels: 384, MinAgreeing: Math.Clamp(_views.Count / 8, 2, 4),
+        AgreeTolerance: 0.005f, SmoothingRounds: 10);
+
+    private float FreeRadius => RingRadius - (TurntableMat.RingRadius - TurntableMat.FreeRadius);
+
     public VoxelReconstruction? Reconstruct(VoxelReconstructionOptions? options = null, TextWriter? log = null)
     {
         // The mat is the table: a guide disc of points on y = 0 fixes the plane, and the piece stands inside the ring.
@@ -71,7 +79,7 @@ public sealed class MatTurntableScan
         for (float x = -RingRadius; x <= RingRadius; x += 0.005f)
         for (float z = -RingRadius; z <= RingRadius; z += 0.005f)
             if (x * x + z * z <= RingRadius * RingRadius) guide.Add(new Vector3(x, 0, z));
-        float r = RingRadius - (TurntableMat.RingRadius - TurntableMat.FreeRadius);
+        float r = FreeRadius;
         options ??= new VoxelReconstructionOptions(ReferenceViews: 12, MaxDepthSamples: 96, MaxHalfWidth: r + 0.02f,
             MinWeight: 1, MaxCropPixels: 384);
         return PhotoVoxelReconstruction.Reconstruct(_views, new Vector3(0, 0.01f, 0), guide, options, log,
