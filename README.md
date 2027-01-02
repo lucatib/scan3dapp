@@ -1,5 +1,7 @@
 # Scan3D
 
+![The Scan3D web app in three steps: calibrate, turn the piece, get the model](docs/images/hero.png)
+
 Scan3D turns a phone into a 3D scanner. The goal is **STEP (B-Rep) solids that open as editable bodies in CAD tools such
 as Autodesk Fusion**, not just point clouds or meshes. Today it produces meshes.
 
@@ -9,6 +11,11 @@ It comes as two apps:
   needs no LiDAR and no store.
 - **Scan3D iPhone app**: an additional native app, **only for iPhone**, for what a web page cannot reach: the **LiDAR** and
   **TrueDepth** sensors. The web app links to it; the two exchange no data.
+
+<p align="center"><img src="docs/images/scan.webp" width="720" alt="A toy duck turning on the printed mat, next to the 3D model reconstructed from it"></p>
+
+*Left, what the camera sees; right, the model the web app made from it. The app and its reconstruction are real; the
+duck and the camera are simulated.*
 
 Website: [qbtapp.com/scan3d](https://qbtapp.com/scan3d/)
 

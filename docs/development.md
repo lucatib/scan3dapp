@@ -60,6 +60,7 @@ docs/
   *.md                      One page per topic, listed in the README
   superpowers/              Design specs and plans
   arcore-binding-notes.md   Notes on the ARCore .NET binding and its quirks
+  images/                   Pictures for the README
   turntable-mat.svg         Printed mat, Ø 176 mm ring (fits A4, print at 100 %)
 ```
 
