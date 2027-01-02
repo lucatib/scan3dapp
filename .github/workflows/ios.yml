@@ -23,7 +23,7 @@ jobs:
       - run: dotnet workload list
       - name: App for the simulator
         run: dotnet build src/Scanner.App -f net10.0-ios -c Debug -r iossimulator-arm64 -p:MauiVersion=10.0.110
-      - name: Start it in the simulator, then open it again from its link
+      - name: Start it in the simulator, then check that iOS offers it for its link
         run: |
           app=$(find src/Scanner.App/bin/Debug -name '*.app' -type d | head -1)
           device=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone[^(]*\(([0-9A-F-]{36})\)' | grep -oE '[0-9A-F-]{36}')
@@ -34,11 +34,12 @@ jobs:
           sleep 15
           mkdir -p shots
           xcrun simctl io "$device" screenshot shots/started.png
+          xcrun simctl spawn "$device" launchctl list | grep com.scan3d.scanner
           xcrun simctl terminate "$device" com.scan3d.scanner
+          # Fails if no app takes the link; iOS then asks "Open in Scan3D?", which nobody taps here.
           xcrun simctl openurl "$device" scan3d://open
           sleep 15
           xcrun simctl io "$device" screenshot shots/link.png
-          xcrun simctl spawn "$device" launchctl list | grep com.scan3d.scanner
       - uses: actions/upload-artifact@v4
         if: always()
         with:
